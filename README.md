@@ -144,19 +144,18 @@ document's total page count as `metadata.page_count`.
 
 ### Building a verification URL
 
-The `retrievalId` is public; the `key` is secret. Stamp them into a URL fragment (the `#` part — fragments are never sent to the server, even by curl) so a single link both identifies the intent and decrypts it:
+The `retrievalId` is public; the `key` is secret, and `qrMac` is the document's anti-fake code. `key` and `qrMac` are returned only when you seal. `buildVerifyUrl` puts all three in one link: the code as `?m=` (the rail refuses a wrong one), the key in the URL fragment (the `#` part — fragments are never sent to a server, even by curl):
 
 ```ts
-function toBase64Url(b64: string): string {
-  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
+import { buildVerifyUrl } from "@validpay/node-sdk";
 
-const verifyUrl = `https://verify.keyhalve.com/verify/${retrievalId}#key=${toBase64Url(key)}`;
-// → encode in a QR, paste in an email, scan with a phone camera.
+const verifyUrl = buildVerifyUrl(retrievalId, key, { qrMac });
+// → https://verify.keyhalve.com/verify/<retrievalId>?m=<qrMac>#key=<key, base64url>
+// Encode it in a QR, paste it in an email, scan it with a phone camera.
 // The /verify page reads the fragment client-side and decrypts locally.
 ```
 
-`toBase64Url` matters because phone QR scanners + browser share-sheets mangle `+`, `/`, and `=` in URL fragments. The `/verify` page accepts both standard base64 and base64url for backward compatibility, but new links should always emit base64url.
+`buildVerifyUrl` writes the key as base64url, because phone QR scanners and browser share-sheets mangle `+`, `/` and `=` in URL fragments. Build the link with it rather than by hand: a link without `?m=` cannot carry the anti-fake code.
 
 ### Placing the QR on a document (`embedQr`)
 
@@ -175,7 +174,7 @@ import { readFile, writeFile } from "node:fs/promises";
 const client = new ValidPayClient({ apiKey: process.env.VALIDPAY_API_KEY! });
 
 const original = await readFile("invoice.pdf");
-const { retrievalId, key } = await client.createFileIntent({
+const { retrievalId, key, qrMac } = await client.createFileIntent({
   documentType: "invoice",
   file: original,
   fileContentType: "application/pdf",
@@ -184,6 +183,7 @@ const { retrievalId, key } = await client.createFileIntent({
 const sealed = await embedQr(original, {
   retrievalId,
   key,
+  qrMac, // the anti-fake code rides in the QR as ?m=
   // 90pt (1.25in) QR, 36pt in from the bottom-right corner.
   placement: { anchor: "bottom-right", x: 36, y: 36, width: 90 },
 });
@@ -229,7 +229,7 @@ If you render PDFs with a different library, the two pure helpers are exported t
 ```ts
 import { buildVerifyUrl, resolveQrRect } from "@validpay/node-sdk";
 
-const url  = buildVerifyUrl(retrievalId, key);               // base64url key in the fragment
+const url  = buildVerifyUrl(retrievalId, key, { qrMac });   // ?m= code, base64url key in the fragment
 const rect = resolveQrRect(placement, pageWidthPt, pageHeightPt); // → { x, y, size } in pdf bottom-left points
 ```
 

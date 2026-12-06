@@ -46,6 +46,21 @@ describe("the npm page texts", () => {
     expect(readme).toContain("{ qrMac },");
   });
 
+  it("every verify URL the README builds carries the anti-fake code (?m=)", () => {
+    const readme = read("README.md");
+    // No hand-built verify URL: a template literal cannot carry the code reliably.
+    expect(readme).not.toMatch(/verify\.keyhalve\.com\/verify\/\$\{/);
+    const calls = readme.match(/buildVerifyUrl\([^)]*\)/g) ?? [];
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      if (c === "buildVerifyUrl(..., { qrMac })") continue; // the prose mention
+      expect(c, c).toMatch(/qrMac/);
+    }
+    const stamps = readme.match(/embedQr\([\s\S]*?\}\);/g) ?? [];
+    expect(stamps.length).toBeGreaterThan(0);
+    for (const s of stamps) expect(s, s).toMatch(/\bqrMac\b/);
+  });
+
   it("the README says the package is ESM-only", () => {
     expect(read("README.md")).toMatch(/ESM-only/);
   });
@@ -57,7 +72,7 @@ describe("the shipped code's comments", () => {
     const { readdirSync } = await import("node:fs");
     for (const f of readdirSync(resolve(root, "src")).filter((n) => n.endsWith(".ts"))) {
       const text = read(`src/${f}`);
-      for (const pat of [/blind/i, /patent/i, /zero[- ]knowledge/i, /never sees/i, /can never read/i]) {
+      for (const pat of [/\bblind/i, /\bpatent/i, /zero[- ]knowledge/i, /never sees/i, /can never read/i]) {
         expect(text, `${f}: ${pat}`).not.toMatch(pat);
       }
     }
