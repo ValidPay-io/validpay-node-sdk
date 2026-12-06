@@ -314,9 +314,38 @@ export interface RawRevocationHistoryResponse {
   }>;
 }
 
+/** Response fields that hold key material. An error never carries them
+ *  (second reader on the kits): `details` keeps every other field of the
+ *  response and shows these as "[withheld]". */
+export const KEY_MATERIAL_FIELDS: ReadonlySet<string> = new Set([
+  "piece",
+  "pieces",
+  "fragment_b",
+  "key_fragment_b",
+  "sig",
+  "commitment_sig",
+  "key",
+  "share_a",
+  "shareA",
+]);
+
+function withholdKeyMaterial(value: unknown, depth = 0): unknown {
+  if (depth > 8) return "[withheld]";
+  if (Array.isArray(value)) return value.map((v) => withholdKeyMaterial(v, depth + 1));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = KEY_MATERIAL_FIELDS.has(k) ? "[withheld]" : withholdKeyMaterial(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 export class ValidPayError extends Error {
   readonly code: string;
   readonly status?: number;
+  /** The error body or extra context; key material is always "[withheld]". */
   readonly details?: unknown;
 
   constructor(
@@ -328,6 +357,6 @@ export class ValidPayError extends Error {
     this.name = "ValidPayError";
     this.code = code;
     this.status = options.status;
-    this.details = options.details;
+    this.details = withholdKeyMaterial(options.details);
   }
 }
