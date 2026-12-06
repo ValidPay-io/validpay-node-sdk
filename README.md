@@ -266,7 +266,7 @@ The same seal for raw file bytes; pair it with `embedQr` to stamp the QR afterwa
 
 #### Retired
 
-The API has refused these seals since 2026-07-22, so the SDK refuses them locally with a `ValidPayError`: `createSplitKeyIntent()` and `createSelectiveIntent()` (code `retired`), and `createIntentBatch()` (code `legacy_batch_retired`). Passing `splitKey` to `createIntent` / `createFileIntent` still sends the old body (kept only for an operator's emergency rollback) and the API answers `400 legacy_seal_disabled`.
+The API has refused these seals since 2026-07-22, so the SDK refuses them locally with a `ValidPayError`: `createSplitKeyIntent()` and `createSelectiveIntent()` (code `retired`), and `createIntentBatch()` (code `legacy_batch_retired`). Passing `splitKey` to `createIntent` / `createFileIntent` still sends an old body (kept only for an operator's emergency rollback), and the API refuses it: `splitKey: true` (the two-share body) answers `400 legacy_seal_disabled`; `splitKey: false` (the single-key body, with no `end_cell` and no pieces) answers `400 end_cell_pieces_required`.
 
 ### Verifying
 
@@ -278,7 +278,7 @@ Fetches the sealed copy and decrypts it locally. Pass the verify URL's `?m=` val
 - `decryption_failed`: wrong key or a changed encrypted copy (GCM tag check)
 - `integrity_failure`: the commitment does not match
 - `intent_revoked`: the document has been revoked
-- `split_key_required` / `selective_disclosure_required`: an old document that needs the specialised verify method
+- `selective_disclosure_required`: an old per-field document; use `verifySelectiveIntent` (an old two-share document needs nothing extra: `verifyIntent` fetches its second share itself)
 
 ```ts
 interface VerifyIntentResult<T> {
@@ -390,7 +390,7 @@ import {
 const key = generateKey();                       // base64 32-byte key
 const blob = encrypt("hello world", key);        // base64(iv[12] || authTag[16] || ciphertext)
 const plain = decrypt(blob, key);                // "hello world"
-const hash = commitmentHash(plain);              // SHA-256 hex
+const hash = commitmentHash(blob);               // SHA-256 hex over the CIPHERTEXT, never the plaintext
 
 const [a, b] = splitKey(key);
 const reconstructed = combineKeyShares(a, b);    // === key
@@ -409,7 +409,6 @@ All SDK errors throw `ValidPayError` with a stable `code`:
 | `decryption_failed`             | Wrong key, or ciphertext tampered (GCM auth-tag failure).     |
 | `integrity_failure`             | Commitment hash didn't match — server tampering detected.     |
 | `intent_revoked`                | The intent has been revoked.                                  |
-| `split_key_required`            | An old two-share document; use `verifySplitKeyIntent`.          |
 | `selective_disclosure_required` | Intent uses per-field encryption; use `verifySelectiveIntent`. |
 | `invalid_role`                  | Role not present in the disclosure policy.                    |
 | `missing_fragment`              | API did not return a key piece for an old two-share document.  |

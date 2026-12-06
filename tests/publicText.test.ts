@@ -64,6 +64,28 @@ describe("the npm page texts", () => {
   it("the README says the package is ESM-only", () => {
     expect(read("README.md")).toMatch(/ESM-only/);
   });
+
+  it("second reader on the kits (item 6): every error code the README lists is one the code throws", async () => {
+    const { readdirSync } = await import("node:fs");
+    const src = readdirSync(resolve(root, "src"))
+      .filter((n) => n.endsWith(".ts"))
+      .map((f) => read(`src/${f}`))
+      .join("\n");
+    // split_key_required: no shipped file throws it (verifyIntent fetches
+    // an old two-share document's second share itself).
+    expect(read("README.md")).not.toContain("split_key_required");
+    expect(src).not.toContain('"split_key_required"');
+  });
+
+  it("second reader on the kits (item 6): splitKey:false is documented as the 400 it gets", () => {
+    expect(read("README.md").replace(/\s+/g, " ")).toContain("`splitKey: false` (the single-key body, with no `end_cell` and no pieces) answers `400 end_cell_pieces_required`");
+  });
+
+  it("second reader on the kits (item 6): the low-level sample hashes the ciphertext, not the plaintext", () => {
+    const readme = read("README.md");
+    expect(readme).not.toMatch(/commitmentHash\(plain/);
+    expect(readme).toMatch(/commitmentHash\(blob\)/);
+  });
 });
 
 describe("the shipped code's comments", () => {
