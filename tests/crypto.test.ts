@@ -260,3 +260,27 @@ describe("selective disclosure helpers", () => {
     expect(decryptFields(encryptedFields, fieldKeys)).toEqual(payload);
   });
 });
+
+describe("second reader on the kits (item 1): a dashboard seal opens", () => {
+  it("decryptBytes opens iv || ciphertext || tag (the dashboard's WebCrypto order) and the kit keeps writing iv || tag || ciphertext", async () => {
+    const { createCipheriv, randomBytes } = await import("node:crypto");
+    const key = generateKey();
+    const raw = Buffer.from(key, "base64");
+    const iv = randomBytes(12);
+    const original = Buffer.from("%PDF-1.7 dashboard seal \u0000\u00ff", "latin1");
+    const c = createCipheriv("aes-256-gcm", raw, iv);
+    const ct = Buffer.concat([c.update(original), c.final()]);
+    const dashboardBlob = Buffer.concat([iv, ct, c.getAuthTag()]).toString("base64");
+    expect(decryptBytes(dashboardBlob, key).equals(original)).toBe(true);
+
+    const own = Buffer.from(encryptBytes(original, key), "base64");
+    const c2 = createCipheriv("aes-256-gcm", raw, own.subarray(0, 12));
+    c2.update(original);
+    c2.final();
+    expect(own.subarray(12, 28).equals(c2.getAuthTag())).toBe(true);
+  });
+
+  it("a wrong key still fails as decryption_failed", () => {
+    expect(() => decryptBytes(encryptBytes(Buffer.alloc(40, 1), generateKey()), generateKey())).toThrow(/Decryption failed/);
+  });
+});

@@ -72,15 +72,23 @@ export function decryptBytes(blob: string, key: string, aad?: string): Buffer {
   }
 
   const iv = buf.subarray(0, IV_BYTES);
-  const authTag = buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
-  const ciphertext = buf.subarray(IV_BYTES + TAG_BYTES);
-
-  const decipher = createDecipheriv(ALGORITHM, keyBuf, iv);
-  decipher.setAuthTag(authTag);
-  if (aad) decipher.setAAD(Buffer.from(aad, "utf8"));
+  const open = (authTag: Buffer, ciphertext: Buffer): Buffer => {
+    const decipher = createDecipheriv(ALGORITHM, keyBuf, iv);
+    decipher.setAuthTag(authTag);
+    if (aad) decipher.setAAD(Buffer.from(aad, "utf8"));
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  };
 
   try {
-    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    // This kit's order: iv || authTag || ciphertext.
+    return open(buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES), buf.subarray(IV_BYTES + TAG_BYTES));
+  } catch {
+    // A document sealed on the ValidPay dashboard is stored as
+    // iv || ciphertext || authTag (WebCrypto's order); the website's
+    // verifier tries both, and so does this kit. It keeps WRITING its own.
+  }
+  try {
+    return open(buf.subarray(buf.length - TAG_BYTES), buf.subarray(IV_BYTES, buf.length - TAG_BYTES));
   } catch (cause) {
     throw new ValidPayError(
       "decryption_failed",
