@@ -273,7 +273,7 @@ export class ValidPayClient {
    * AES-256-GCM-encrypts the raw `file` bytes directly and registers them with
    * file metadata — so a verifier decrypts back the exact original bytes for a
    * byte-for-byte match and downloads them with the correct content type.
-   * Split-key protection (Patent C) is on by default.
+   * Seals with End-Cell unless `splitKey` is given (see above).
    */
   async createFileIntent(params: CreateFileIntentParams): Promise<CreateIntentResult> {
     if (!params.documentType) {
@@ -500,7 +500,7 @@ export class ValidPayClient {
         "This intent uses selective field disclosure. Use verifySelectiveIntent(retrievalId, key, role) instead.",
       );
     }
-    // Split-Key Verification (Patent C). Since 0.4.0 split-key is the
+    // Old two-share documents (sealed before 2026-07-22): until then two-share was the
     // default issue path, so the key the caller holds is Share A — fetch
     // Share B from the fragment endpoint and XOR-combine, so the natural
     // createIntent -> verifyIntent round trip keeps working.
@@ -550,7 +550,7 @@ export class ValidPayClient {
     return buildVerifyResult<T>(data, payload, integrityVerified, payloadKind, document);
   }
 
-  // === Split-key (Patent C) ===
+  // === Old two-share documents ===
 
   /**
    * @deprecated Since 0.4.0 `createIntent()` uses split-key protection by
@@ -567,7 +567,7 @@ export class ValidPayClient {
     );
   }
 
-  /** Fetch Share B from the public fragment endpoint (Patent C). */
+  /** Fetch Share B of an old two-share document from the public fragment endpoint. */
   private async fetchFragmentB(retrievalId: string): Promise<string> {
     const frag = await this.request<RawFragmentResponse>(
       "GET",
@@ -661,7 +661,7 @@ export class ValidPayClient {
     return buildVerifyResult<T>(data, payload, integrityVerified, payloadKind, document);
   }
 
-  // === Selective disclosure (Patent E) ===
+  // === Old per-field documents ===
 
   async createSelectiveIntent(params: SelectiveIntentParams): Promise<CreateIntentResult> {
     // VP-126: per-field seals are not End-Cell seals, the only kind the API
@@ -775,7 +775,7 @@ export class ValidPayClient {
     return buildVerifyResult(data, payload, integrityVerified);
   }
 
-  // === Revocation (Patent H) ===
+  // === Revocation ===
 
   async revokeIntent(retrievalId: string, reason?: string): Promise<RevocationResult> {
     if (!retrievalId) {

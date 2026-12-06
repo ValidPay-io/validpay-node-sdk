@@ -1,5 +1,5 @@
 /**
- * KeyHalve rail client (verify side). Fetches the blind rail share `B_keyhalve` from
+ * KeyHalve rail client (verify side). Fetches the rail share `B_keyhalve` from
  * the independent rail and verifies the rail's Ed25519 signature against a PINNED
  * public key. Fails closed on any doubt. The caller XOR-combines the verified rail
  * share with the platform share(s) (from the ValidPay API) and ShareA (the QR key).

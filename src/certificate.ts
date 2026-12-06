@@ -4,7 +4,7 @@
  * A PDF or an image can carry the verify QR ON the document itself. A Word/
  * Excel/PowerPoint file (or any other binary) cannot be stamped — and we will
  * NOT convert it (that would ship the customer's plaintext through a converter
- * and break the transit-only / blindness guarantee). Instead, the ORIGINAL
+ * and break the transit-only guarantee). Instead, the ORIGINAL
  * bytes are sealed as-is (encrypted + committed) and a SEPARATE, generated
  * certificate PDF carries the branded verify QR plus a human-readable summary.
  *

@@ -1,7 +1,7 @@
 /**
  * smart-place driver (SDK half): turn a PDF's pages into obstacle boxes and
  * run the shared chooseClearRect contract over them — ALL LOCALLY. The
- * document bytes never leave this process; the server never sees the page.
+ * document bytes never leave this process; the page is analysed here, not on a server.
  *
  * `pdfjs-dist` is an OPTIONAL peer dependency (same pattern as `pdf-lib` /
  * `qrcode`): it is loaded lazily and only needed when a caller asks for

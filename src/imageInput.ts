@@ -21,7 +21,7 @@
  * NOT supported (clear error, never a crash): HEIC/HEIF (a heavy decoder we
  * deliberately do not bundle — convert to JPEG/PNG first) and Office documents
  * (Word/Excel — convert to PDF first). Everything happens in memory: no temp
- * files, no filesystem writes — the transit-only / blindness guarantee holds.
+ * files, no filesystem writes — the transit-only guarantee holds.
  */
 
 import { ValidPayError } from "./types.js";

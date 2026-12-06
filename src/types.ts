@@ -15,7 +15,7 @@ export interface ValidPayClientOptions {
  * The verifier sees that business as the issuer ("who"), attributed through your
  * platform ("through whom"), at the `delegated` trust rung.
  *
- * ValidPay stays blind to the document contents — this is identity only.
+ * This is identity only: it says nothing about the document contents.
  */
 export interface OnBehalfOf {
   /** Your OWN id for this business. The dedupe key: same `ref` ⇒ same tracked
@@ -31,7 +31,7 @@ export interface CreateIntentParams {
   validFrom?: string;
   validUntil?: string;
   /**
-   * Split-key protection (Patent C). Default `true` since 0.4.0: the
+   * Deprecated legacy key model (two-share). Omit it: createIntent seals with End-Cell. Before 0.10.0: the
    * returned `key` is Share A of the AES key and Share B is stored on
    * the ValidPay server — neither alone decrypts. Set `false` for the
    * legacy single-key flow where `key` is the full AES key.
@@ -54,7 +54,7 @@ export interface EndCellIntentParams {
   validUntil?: string;
   /**
    * Server-side holders, one mandatory XOR piece each. Defaults to
-   * `["keyhalve", "platform"]` (the blind rail + the platform) → a 3-of-3 split with
+   * `["keyhalve", "platform"]` (the KeyHalve rail + the platform) → a 3-of-3 split with
    * the receiver's ShareA. Provide more to elect additional independent holders.
    */
   holders?: string[];
@@ -73,7 +73,7 @@ export interface CreateFileIntentParams {
   fileContentType?: string;
   validFrom?: string;
   validUntil?: string;
-  /** Split-key protection (Patent C). Default `true`. */
+  /** Deprecated legacy key model; omit it (End-Cell is the default). */
   splitKey?: boolean;
   /** Seal on behalf of one of your businesses (platform delegation). */
   onBehalfOf?: OnBehalfOf;

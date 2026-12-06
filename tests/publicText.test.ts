@@ -50,3 +50,16 @@ describe("the npm page texts", () => {
     expect(read("README.md")).toMatch(/ESM-only/);
   });
 });
+
+describe("the shipped code's comments", () => {
+  // dist keeps the source comments, so they are on npm too.
+  it("src/*.ts use approved words", async () => {
+    const { readdirSync } = await import("node:fs");
+    for (const f of readdirSync(resolve(root, "src")).filter((n) => n.endsWith(".ts"))) {
+      const text = read(`src/${f}`);
+      for (const pat of [/blind/i, /patent/i, /zero[- ]knowledge/i, /never sees/i, /can never read/i]) {
+        expect(text, `${f}: ${pat}`).not.toMatch(pat);
+      }
+    }
+  });
+});
