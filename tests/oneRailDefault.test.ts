@@ -31,7 +31,7 @@ function sentBody(fetchMock: ReturnType<typeof vi.fn>) {
 
 describe("createIntent default = 3-of-3 End-Cell", () => {
   it("the simplest possible call produces an End-Cell body", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_1" }));
+    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_1", qr_mac: "Abc123_-" }));
     await clientWith(fetchMock).createIntent({ documentType: "invoice", payload: { a: 1 } });
 
     const body = sentBody(fetchMock);
@@ -46,7 +46,7 @@ describe("createIntent default = 3-of-3 End-Cell", () => {
   });
 
   it("ShareA is returned to the caller and never sent to the server", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_2" }));
+    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_2", qr_mac: "Abc123_-" }));
     const res = await clientWith(fetchMock).createIntent({
       documentType: "invoice",
       payload: { secret: "do-not-leak-4213" },
@@ -62,7 +62,7 @@ describe("createIntent default = 3-of-3 End-Cell", () => {
   it("XOR-ing ShareA with both server pieces reconstructs the real key", async () => {
     // Proves the three pieces are a genuine 3-of-3 split of ONE key, not three
     // unrelated blobs — and therefore that any two of them are useless.
-    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_3" }));
+    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_3", qr_mac: "Abc123_-" }));
     const res = await clientWith(fetchMock).createIntent({
       documentType: "invoice",
       payload: { a: 1 },
@@ -83,7 +83,7 @@ describe("createIntent default = 3-of-3 End-Cell", () => {
   });
 
   it("passing splitKey explicitly still builds the LEGACY body (rollback client)", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_4" }));
+    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_4", qr_mac: "Abc123_-" }));
     await clientWith(fetchMock).createIntent({
       documentType: "invoice",
       payload: { a: 1 },
@@ -96,7 +96,7 @@ describe("createIntent default = 3-of-3 End-Cell", () => {
   });
 
   it("validation still runs before the End-Cell delegation", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_5" }));
+    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_5", qr_mac: "Abc123_-" }));
     await expect(
       // @ts-expect-error — deliberately omitting the required documentType.
       clientWith(fetchMock).createIntent({ payload: { a: 1 } }),

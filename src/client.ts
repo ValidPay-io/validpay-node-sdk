@@ -262,7 +262,7 @@ export class ValidPayClient {
     return {
       retrievalId: data.retrieval_id,
       key: shareA,
-      ...(data.qr_mac ? { qrMac: data.qr_mac } : {}),
+      qrMac: requireQrMac(data.retrieval_id, data.qr_mac),
     };
   }
 
@@ -385,7 +385,7 @@ export class ValidPayClient {
     return {
       retrievalId: data.retrieval_id,
       key: shareA,
-      ...(data.qr_mac ? { qrMac: data.qr_mac } : {}),
+      qrMac: requireQrMac(data.retrieval_id, data.qr_mac),
     };
   }
 
@@ -975,6 +975,21 @@ function checkCommitment(data: {
 function aadFor(data: RawIntentResponse): string | undefined {
   if ((data.encryption_version ?? 1) < 2) return undefined;
   return buildAad(data.document_type ?? "", data.valid_from, data.valid_until);
+}
+
+/**
+ * Second reader on the kits: an End-Cell 201 without the anti-fake code would
+ * give a verify URL with no `?m=`, which stops opening once the rail requires
+ * the code. Fail loudly instead of returning that result.
+ */
+function requireQrMac(retrievalId: string, qrMac: unknown): string {
+  if (typeof qrMac === "string" && QR_MAC_RE.test(qrMac)) return qrMac;
+  throw new ValidPayError(
+    "qr_mac_missing",
+    `The API sealed ${retrievalId} but returned no anti-fake code (qr_mac), so no verify URL ` +
+      "can be built for it. Revoke it (revokeIntent) and seal again; if this repeats, contact ValidPay support.",
+    { details: { retrievalId } },
+  );
 }
 
 function computeTimeLockStatus(

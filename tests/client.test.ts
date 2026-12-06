@@ -35,7 +35,7 @@ describe("ValidPayClient", () => {
     // one to the platform, and neither the full key nor the plaintext ever
     // appears on the wire.
     const fetchMock = vi.fn(async () =>
-      jsonResponse(201, { retrieval_id: "vp_abc123def456", status: "active" }),
+      jsonResponse(201, { retrieval_id: "vp_abc123def456", status: "active", qr_mac: "Abc123_-" }),
     );
     const client = new ValidPayClient({
       apiKey: "test_key",
@@ -101,7 +101,7 @@ describe("ValidPayClient", () => {
 
   it("createIntent with splitKey:false is the legacy single-key flow", async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse(201, { retrieval_id: "vp_legacy1", status: "active" }),
+      jsonResponse(201, { retrieval_id: "vp_legacy1", status: "active", qr_mac: "Abc123_-" }),
     );
     const client = new ValidPayClient({
       apiKey: "test_key",
@@ -128,7 +128,7 @@ describe("ValidPayClient", () => {
 
   it("createIntent strips a trailing slash from baseUrl", async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse(201, { retrieval_id: "vp_x", status: "active" }),
+      jsonResponse(201, { retrieval_id: "vp_x", status: "active", qr_mac: "Abc123_-" }),
     );
     const client = new ValidPayClient({
       apiKey: "k",
@@ -153,7 +153,7 @@ describe("ValidPayClient", () => {
 
   it("createIntent sends valid_from / valid_until when provided", async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse(201, { retrieval_id: "vp_t", status: "active" }),
+      jsonResponse(201, { retrieval_id: "vp_t", status: "active", qr_mac: "Abc123_-" }),
     );
     const client = new ValidPayClient({
       apiKey: "k",
@@ -174,7 +174,7 @@ describe("ValidPayClient", () => {
 
   it("createIntent sends on_behalf_of for platform delegation", async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse(201, { retrieval_id: "vp_d", status: "active" }),
+      jsonResponse(201, { retrieval_id: "vp_d", status: "active", qr_mac: "Abc123_-" }),
     );
     const client = new ValidPayClient({
       apiKey: "k",
@@ -893,11 +893,22 @@ describe("ValidPayClient — creation surfaces the rail-minted anti-fake qr_mac"
     expect(r2.qrMac).toBe("Abc123_-");
   });
 
-  it("omits qrMac entirely for legacy responses without qr_mac", async () => {
+  it("second reader on the kits: an End-Cell 201 without qr_mac fails loudly (qr_mac_missing), naming the sealed id", async () => {
     const client = clientWith({ retrieval_id: "vp_legacy", status: "active" });
-    const result = await client.createEndCellIntent({ documentType: "check", payload: { a: 1 } });
-    expect(result.qrMac).toBeUndefined();
-    expect("qrMac" in result).toBe(false);
+    const err = await client
+      .createEndCellIntent({ documentType: "check", payload: { a: 1 } })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidPayError);
+    expect((err as ValidPayError).code).toBe("qr_mac_missing");
+    expect((err as ValidPayError).message).toContain("vp_legacy");
+    expect((err as ValidPayError).details).toEqual({ retrievalId: "vp_legacy" });
+  });
+
+  it("second reader on the kits: a malformed qr_mac fails loudly too", async () => {
+    const client = clientWith({ retrieval_id: "vp_bad", status: "active", qr_mac: "no spaces allowed" });
+    await expect(client.createEndCellIntent({ documentType: "check", payload: { a: 1 } })).rejects.toMatchObject({
+      code: "qr_mac_missing",
+    });
   });
 
   it("createIntent (now End-Cell by default) surfaces the rail-minted qr_mac", async () => {
@@ -923,14 +934,27 @@ describe("ValidPayClient — creation surfaces the rail-minted anti-fake qr_mac"
     );
   });
 
-  it("createIntent omits qrMac when the server mints none", async () => {
+  it("second reader on the kits: createIntent fails loudly when the server mints no qr_mac", async () => {
     const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_b2" }));
     const client = new ValidPayClient({
       apiKey: "k",
       baseUrl: "https://api.example.test",
       fetch: fetchMock as unknown as typeof fetch,
     });
-    const result = await client.createIntent({ documentType: "invoice", payload: { b: 2 } });
-    expect(result.qrMac).toBeUndefined();
+    await expect(client.createIntent({ documentType: "invoice", payload: { b: 2 } })).rejects.toMatchObject({
+      code: "qr_mac_missing",
+    });
+  });
+
+  it("second reader on the kits: createFileIntent fails loudly when the server mints no qr_mac", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(201, { retrieval_id: "vp_f2" }));
+    const client = new ValidPayClient({
+      apiKey: "k",
+      baseUrl: "https://api.example.test",
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+    await expect(
+      client.createFileIntent({ documentType: "invoice", file: new Uint8Array([1, 2, 3]) }),
+    ).rejects.toMatchObject({ code: "qr_mac_missing" });
   });
 });

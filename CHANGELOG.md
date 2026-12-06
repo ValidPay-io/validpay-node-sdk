@@ -28,6 +28,12 @@ Prepared for the next 0.10.x release.
 - `decryptBytes()` (and so `verifyIntent()`) opens a document sealed on the
   ValidPay dashboard (stored as iv, ciphertext, tag) as well as the kit's own
   order.
+- **A seal whose answer carries no anti-fake code now throws**
+  `ValidPayError("qr_mac_missing")`, naming the sealed `retrievalId` (revoke
+  it and seal again), instead of returning a result whose verify URL would
+  stop opening. `qrMac` is always present on a successful seal.
+- `ValidPayError.details` never carries key material: pieces, fragments and
+  signatures are shown as `"[withheld]"`.
 - The entries below are reworded in today's terms; what each release did is
   unchanged.
 
@@ -41,8 +47,9 @@ Prepared for the next 0.10.x release.
   one KeyHalve rail piece, one ValidPay platform piece. No single party can
   reassemble it.
 
-  The **return shape is unchanged** (`{ retrievalId, key, qrMac? }`), so callers
-  that simply embed `key` in a QR need no code change.
+  The return shape is `{ retrievalId, key, qrMac }`. Callers that embed `key`
+  in a QR must also put `qrMac` in the verify URL (`buildVerifyUrl(..., {
+  qrMac })`): a URL without it stops opening once the rail requires the code.
 
   Passing `splitKey` (either value) still builds the legacy 2-of-2 / single-key
   body, but the API now refuses those with `400 legacy_seal_disabled` unless the

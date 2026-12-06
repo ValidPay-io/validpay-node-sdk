@@ -418,6 +418,7 @@ All SDK errors throw `ValidPayError` with a stable `code`:
 | `unauthorized`                  | API returned 401 (invalid or missing API key).                |
 | `invalid_response`              | API returned 2xx but response shape was unexpected.           |
 | `invalid_payload`               | Decrypted bytes were not valid JSON.                          |
+| `qr_mac_missing`                | The API sealed the document but sent no anti-fake code; revoke `details.retrievalId` and seal again. |
 
 ### API error codes (wire format)
 
