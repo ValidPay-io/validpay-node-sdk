@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import { ValidPayClient } from "../src/client.js";
 import {
   decrypt,
+  decryptBytes,
   encrypt,
   generateKey,
   commitmentHash,
@@ -484,27 +485,17 @@ describe("ValidPayClient", () => {
     await expect(client.createIntentBatch(tooMany)).rejects.toThrow(ValidPayError);
   });
 
-  it("createSplitKeyIntent sends share B to API, returns share A as key", async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse(201, { retrieval_id: "vp_split", status: "active" }),
-    );
+  it("createSplitKeyIntent is retired with a plain local message (VP-126), and sends nothing", async () => {
+    const fetchMock = vi.fn();
     const client = new ValidPayClient({
       apiKey: "k",
       baseUrl: "https://api.example.test",
       fetch: fetchMock as unknown as typeof fetch,
     });
-    const r = await client.createSplitKeyIntent({
-      documentType: "ssn_card",
-      payload: { ssn: "111-22-3333" },
-    });
-    expect(r.retrievalId).toBe("vp_split");
-    expect(Buffer.from(r.key, "base64").length).toBe(32);
-
-    const sent = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
-    expect(sent.split_key).toBe(true);
-    expect(typeof sent.key_fragment_b).toBe("string");
-    expect(Buffer.from(sent.key_fragment_b, "base64").length).toBe(32);
-    expect(sent.key_fragment_b).not.toBe(r.key);
+    await expect(
+      client.createSplitKeyIntent({ documentType: "check", payload: { a: 1 } }),
+    ).rejects.toMatchObject({ code: "retired" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("verifySplitKeyIntent fetches fragment, combines shares, decrypts", async () => {
@@ -548,31 +539,42 @@ describe("ValidPayClient", () => {
     expect(result.integrityVerified).toBe(true);
   });
 
-  it("createSelectiveIntent encrypts each field with its own key", async () => {
+  it("createSelectiveIntent is retired with a plain local message (VP-126), and sends nothing", async () => {
+    const fetchMock = vi.fn();
+    const client = new ValidPayClient({
+      apiKey: "k",
+      baseUrl: "https://api.example.test",
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+    await expect(
+      client.createSelectiveIntent({
+        documentType: "check",
+        payload: { amount: 1500, payee: "Alice" },
+        disclosurePolicy: { bank: ["amount"] },
+      }),
+    ).rejects.toMatchObject({ code: "retired" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("createFileIntent seals the file with End-Cell by default (VP-126)", async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse(201, { retrieval_id: "vp_sel", status: "active" }),
+      jsonResponse(201, { retrieval_id: "vp_file", status: "active", qr_mac: "Abc123_-" }),
     );
     const client = new ValidPayClient({
       apiKey: "k",
       baseUrl: "https://api.example.test",
       fetch: fetchMock as unknown as typeof fetch,
     });
-    const r = await client.createSelectiveIntent({
-      documentType: "check",
-      payload: { amount: 1500, payee: "Alice", memo: "rent" },
-      disclosurePolicy: {
-        bank: ["amount"],
-        auditor: ["amount", "payee"],
-      },
-    });
-    expect(r.retrievalId).toBe("vp_sel");
+    const file = Buffer.from("%PDF-1.7 hello");
+    const r = await client.createFileIntent({ documentType: "contract", file, fileContentType: "application/pdf" });
     const sent = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
-    expect(sent.selective_disclosure).toBe(true);
-    expect(typeof sent.encrypted_key_map).toBe("string");
-    const envelope = JSON.parse(sent.encrypted_payload);
-    expect(Object.keys(envelope).sort()).toEqual(["amount", "memo", "payee"]);
-    // each field independently encrypted (different IVs → different ciphertexts even for same value)
-    expect(envelope.amount).not.toBe(envelope.payee);
+    expect(sent.end_cell).toBe(true);
+    expect(sent.split_key).toBeUndefined();
+    expect(sent.pieces.map((p: { holder: string }) => p.holder)).toEqual(["keyhalve", "platform"]);
+    expect(sent.file_size_bytes).toBe(file.length);
+    expect(r.qrMac).toBe("Abc123_-");
+    const full = combineKeyPieces(r.key, sent.pieces.map((p: { piece: string }) => p.piece));
+    expect(decryptBytes(sent.encrypted_payload, full, buildAad("contract")).equals(file)).toBe(true);
   });
 
   it("verifySelectiveIntent returns only authorized fields, REDACTED for others", async () => {
