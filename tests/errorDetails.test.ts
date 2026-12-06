@@ -33,3 +33,24 @@ describe("ValidPayError details withhold key material", () => {
     expect(new ValidPayError("x", "y").details).toBeUndefined();
   });
 });
+
+describe("second reader on the kits: the API's canonical error code", () => {
+  it("an API rejection keeps the snake_case error as err.code and the uppercase code in err.details.code, as the README says", async () => {
+    const { ValidPayClient } = await import("../src/client.js");
+    const { readFileSync } = await import("node:fs");
+    const { dirname, resolve } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const fetchMock = async () =>
+      new Response(JSON.stringify({ error: "invalid_body", code: "INVALID_BODY", message: "bad" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    const client = new ValidPayClient({ apiKey: "k", baseUrl: "https://api.example.test", fetch: fetchMock as unknown as typeof fetch });
+    const err = (await client.createIntent({ documentType: "x", payload: {} }).catch((e: unknown) => e)) as ValidPayError;
+    expect(err.code).toBe("invalid_body");
+    expect((err.details as { code?: string }).code).toBe("INVALID_BODY");
+    const readme = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "README.md"), "utf8");
+    expect(readme).toContain("err.details?.code");
+    expect(readme).not.toMatch(/SDKs \(this one included\) surface both/);
+  });
+});

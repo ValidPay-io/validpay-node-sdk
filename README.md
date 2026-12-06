@@ -422,9 +422,20 @@ All SDK errors throw `ValidPayError` with a stable `code`:
 
 ### API error codes (wire format)
 
-When the API itself rejects a request, the response body carries a canonical `code` field alongside the legacy `error` string. SDKs (this one included) surface both — use `code` for exhaustive `switch` checks because the values are stable across versions.
+When the API itself rejects a request, the response body carries a canonical uppercase `code` field alongside the snake_case `error` string. This SDK puts the `error` string in `ValidPayError.code` (for example `not_found`, `invalid_body`) and the whole body in `details`, so the canonical code is `err.details.code`. For exhaustive `switch` checks use `err.details?.code`; its values are stable across versions:
 
-| `code`                   | HTTP | Meaning                                                                   |
+```ts
+try {
+  await client.createIntent({ documentType: "invoice", payload });
+} catch (err) {
+  if (err instanceof ValidPayError) {
+    const canonical = (err.details as { code?: string } | undefined)?.code; // e.g. "INVALID_BODY"
+    console.log(err.code, canonical); // "invalid_body", "INVALID_BODY"
+  }
+}
+```
+
+| `details.code`           | HTTP | Meaning                                                                   |
 | ------------------------ | ---- | ------------------------------------------------------------------------- |
 | `INVALID_BODY`           | 400  | Request body failed schema validation. `details` carries the field-level errors. |
 | `INVALID_CREDENTIALS`    | 401  | Wrong email or password on /v1/auth/login.                                |
