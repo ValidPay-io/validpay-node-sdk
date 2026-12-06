@@ -72,9 +72,21 @@ describe("the shipped code's comments", () => {
     const { readdirSync } = await import("node:fs");
     for (const f of readdirSync(resolve(root, "src")).filter((n) => n.endsWith(".ts"))) {
       const text = read(`src/${f}`);
-      for (const pat of [/\bblind/i, /\bpatent/i, /zero[- ]knowledge/i, /never sees/i, /can never read/i]) {
+      // Second reader on the kits (item 2): the full list, error messages included.
+      for (const pat of [...BANNED, /\bMike\b/]) {
         expect(text, `${f}: ${pat}`).not.toMatch(pat);
       }
+    }
+  });
+});
+
+describe("second reader on the kits (item 2): the CHANGELOG", () => {
+  // The repository is public; the CHANGELOG follows the same rule, history
+  // included, and says nothing internal about who decides publishing.
+  it("uses approved words and no internal notes", () => {
+    const flat = read("CHANGELOG.md").replace(/\s+/g, " ");
+    for (const pat of [...BANNED, /only ever sees/i, /\bMike\b/, /publishing is on/i]) {
+      expect(flat, `CHANGELOG.md: ${pat}`).not.toMatch(pat);
     }
   });
 });

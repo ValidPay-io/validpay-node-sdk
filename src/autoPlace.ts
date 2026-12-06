@@ -318,7 +318,7 @@ function widthLadder(hi: number, lo: number): number[] {
 }
 
 /**
- * LOGO-AWARE, SIZE-ADAPTIVE placement (Mike, Prompt 159): "each document is
+ * LOGO-AWARE, SIZE-ADAPTIVE placement (Prompt 159): "each document is
  * different — size it properly and place it properly; go as large as the clear
  * space allows so the logo shows when there's room, shrink only when cramped."
  *

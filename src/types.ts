@@ -43,7 +43,7 @@ export interface CreateIntentParams {
 
 /**
  * Params for {@link ValidPayClient.createEndCellIntent} (End-Cell, CVCP Layer 6B).
- * Generalises split-key to an n-of-n XOR across ShareA (returned as `key`, embed in
+ * Generalises the two-share seal to an n-of-n XOR across ShareA (returned as `key`, embed in
  * the QR) + one mandatory piece per server-side holder. The full key never exists on
  * any single party.
  */

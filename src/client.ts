@@ -91,7 +91,7 @@ function emitSplitKeyDeprecation(): void {
   splitKeyDeprecationEmitted = true;
   const message =
     "createSplitKeyIntent() is deprecated since @validpay/node-sdk 0.4.0: " +
-    "createIntent() uses split-key protection by default. Call createIntent() instead.";
+    "createIntent() seals with End-Cell (the key is split three ways). Call createIntent() instead.";
   if (typeof process !== "undefined" && typeof process.emitWarning === "function") {
     process.emitWarning(message, "DeprecationWarning");
   } else {
@@ -553,8 +553,8 @@ export class ValidPayClient {
   // === Old two-share documents ===
 
   /**
-   * @deprecated Since 0.4.0 `createIntent()` uses split-key protection by
-   * default, so this alias adds nothing. Call `createIntent()` instead.
+   * @deprecated Since 0.4.0 `createIntent()` seals without this alias (End-Cell
+   * since 0.10.0), so this alias adds nothing. Call `createIntent()` instead.
    * Kept so 0.3.x code keeps working; will be removed in 1.0.
    */
   async createSplitKeyIntent(_params: CreateIntentParams): Promise<CreateIntentResult> {

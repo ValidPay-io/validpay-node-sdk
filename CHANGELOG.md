@@ -6,8 +6,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Prepared for the 0.10.x release that has waited since July; publishing is on
-Mike's word.
+Prepared for the next 0.10.x release.
 
 ### Changed — BREAKING
 
@@ -24,10 +23,13 @@ Mike's word.
   (End-Cell, "the key is split three ways", tamper-evident; a scan shows what
   was sealed for a person to compare, it does not prove the paper). Every
   example uses the live calls and carries the anti-fake code (`qrMac`). The
-  README says the package is ESM-only. Keywords no longer include
-  "split-key", "blind-escrow" or "check-fraud".
-- Entries below use words ValidPay no longer uses for the product; they are
-  kept as history.
+  README says the package is ESM-only. Keywords no longer include words
+  ValidPay does not use for the product.
+- `decryptBytes()` (and so `verifyIntent()`) opens a document sealed on the
+  ValidPay dashboard (stored as iv, ciphertext, tag) as well as the kit's own
+  order.
+- The entries below are reworded in today's terms; what each release did is
+  unchanged.
 
 ## [0.10.0] - 2026-07-22
 
@@ -220,12 +222,11 @@ Mike's word.
 
 ### Added
 
-- **End-Cell issuance — `createEndCellIntent()`** (recommended). KeyHalve's
-  blind-rail flow: encrypts the payload locally and XOR-splits the AES key into
-  **ShareA** (returned as `key`, rides the QR) plus one share per holder
-  (`holders` defaults to `["keyhalve", "platform"]` → a 3-of-3 split). No
-  single party — not the platform, not KeyHalve — can read or reassemble the
-  key. Requires the API deployment to have End-Cell issuance enabled.
+- **End-Cell issuance — `createEndCellIntent()`** (recommended). Encrypts the
+  payload locally and splits the AES key three ways: **ShareA** (returned as
+  `key`, rides the QR) plus one share per holder (`holders` defaults to
+  `["keyhalve", "platform"]`). No single party can unseal the document
+  alone. Requires the API deployment to have End-Cell issuance enabled.
 - **Rail verify.** `verifyIntent` now detects End-Cell intents and fetches the
   independent KeyHalve rail share alongside the platform share, verifying the
   rail's Ed25519 signature against a **pinned** key (fail-closed) before
@@ -238,8 +239,8 @@ Mike's word.
   `buildVerifyUrl` (and `embedQr`) emit verify links on the canonical
   KeyHalve verifier origin by default.
 - README leads with End-Cell (recommended) — quick start, feature list, and
-  "How it works" document the 3-share blind-rail flow first; split-key stays
-  the `createIntent` default (2-share).
+  "How it works" document the three-way split first; the two-share seal
+  stayed the `createIntent` default in this release.
 
 ## [0.8.0] — 2026-06-18
 
@@ -251,8 +252,8 @@ Mike's word.
   `createSelectiveIntent` / `createIntentBatch`. `ref` is your own id for the
   business (the dedupe key — same `ref` rolls up); `name` is who the verifier
   sees. The verifier sees that business as the issuer, attributed *through* your
-  platform, at the `delegated` trust rung. ValidPay stays blind to the document
-  contents — this is identity only.
+  platform, at the `delegated` trust rung. The declaration is about identity
+  only; the document stays encrypted.
 - `verifyIntent` now surfaces `verificationLevel` (`none` < `delegated` <
   `domain` < `business`) and `delegatedBy` (`{ platform, platformLevel }`, or
   `null`) so verifiers can render the graded badge.
@@ -266,7 +267,7 @@ Mike's word.
 - **File mode — `createFileIntent()`** (Prompt 099). Seal a full document file
   (PDF, image, DOCX, …) end-to-end: pass the raw bytes (`Uint8Array`/`Buffer`),
   an optional `fileName` and `fileContentType`, and the SDK AES-256-GCM-encrypts
-  the bytes locally (split-key by default) and registers them with file
+  the bytes locally (two-share by default in this release) and registers them with file
   metadata. A verifier decrypts back the exact original bytes for a
   byte-for-byte match and the correct download type.
 - Low-level `encryptBytes()` / `decryptBytes()` helpers for raw-bytes payloads
@@ -276,12 +277,12 @@ Mike's word.
 
 ### Changed
 
-- **Split-key protection (Patent C) is now the default** (Prompt 094).
+- **The two-share seal is now the default** (Prompt 094).
   `createIntent()` splits the AES key into two XOR shares: Share A is
-  returned as `key`, Share B is stored on the ValidPay server. The full
-  decryption key never exists on any single system after the call
-  returns. Pass `splitKey: false` for the legacy single-key flow.
-- `verifyIntent()` now verifies split-key intents transparently: when
+  returned as `key`, Share B is stored on the ValidPay server. Neither
+  share alone opens the document. Pass `splitKey: false` for the
+  single-key flow.
+- `verifyIntent()` now verifies two-share intents transparently: when
   the API marks an intent `split_key`, it fetches Share B from the
   fragment endpoint and XOR-combines it with the key you pass (Share A),
   instead of throwing `split_key_required`. Legacy intents verify
@@ -290,7 +291,7 @@ Mike's word.
 ### Deprecated
 
 - `createSplitKeyIntent()` — now an alias for `createIntent()` (which
-  does split-key by default). Emits a `DeprecationWarning` once per
+  seals two-share by default). Emits a `DeprecationWarning` once per
   process; will be removed in 1.0.
 
 ## [0.3.1] — 2026-06-08
