@@ -1,16 +1,16 @@
 # @validpay/node-sdk
 
-Official Node.js SDK for [ValidPay](https://validpay.com) — document verification API with **client-side AES-256-GCM encryption**. Sensitive payloads are encrypted on your server before they ever leave the box; ValidPay stores the ciphertext, and only your verifier (with the key you hand them) can read the contents.
+Official Node.js SDK for [ValidPay](https://validpay.com), the document sealing API. Documents are encrypted on your server (AES-256-GCM) before they leave it, and sealed with **End-Cell**: the key is split three ways, between the QR on the document, the ValidPay platform and the independent KeyHalve rail. No single party can unseal it alone. Once sealed, not even ValidPay can reopen the stored copy on its own.
 
-- **End-Cell issuance (blind rail)** — 3-of-3 XOR key split across the QR, the platform, and the independent KeyHalve rail; no single party can read or reassemble the key
-- **Zero production dependencies** — Node.js built-in `crypto` + native `fetch` only
-- **AES-256-GCM** authenticated encryption (tampering is detected on decrypt)
-- **Hybrid commitment scheme** — SHA-256 commitment hash detects server-side tampering
-- **Split-key verification** (Patent C) — XOR-share the key so neither party alone can decrypt
-- **Selective field disclosure** (Patent E) — encrypt fields independently, gate per role
-- **Blind revocation** (Patent H) — revoke / reinstate / inspect audit history
-- **Time-locked verification** (Patent D) — validFrom / validUntil windows
-- **TypeScript-first**, ESM-only, requires Node `>= 20`
+Scanning a document's QR shows the receiver exactly what the issuer sealed, so a person can compare it with the paper in hand. A seal is **tamper-evident**: any change to the sealed document is detectable. It does not prove that a piece of paper is genuine.
+
+- **End-Cell seals**: the key is split three ways (QR, platform, KeyHalve rail)
+- **The anti-fake code** (`qrMac`): issued once at sealing, carried in the verify URL
+- **Zero production dependencies**: Node.js built-in `crypto` + native `fetch` only
+- **AES-256-GCM** authenticated encryption; a SHA-256 commitment over the encrypted copy
+- **Revocation**: revoke / reinstate / read the history
+- **Validity window**: `validFrom` / `validUntil`
+- **TypeScript-first**, **ESM-only** (no CommonJS build: use `import`, not `require`), Node `>= 20`
 - The encryption key is **never** sent to the ValidPay API
 
 ## Install
@@ -22,39 +22,40 @@ npm install @validpay/node-sdk
 ## Quick start
 
 ```ts
-import { ValidPayClient } from "@validpay/node-sdk";
+import { ValidPayClient, buildVerifyUrl } from "@validpay/node-sdk";
 
 const client = new ValidPayClient({ apiKey: process.env.VALIDPAY_API_KEY! });
 
-// 1. Issuer side — seal with End-Cell (recommended). The AES key is split
-//    THREE ways: `key` is ShareA (rides the QR); one share goes to the
-//    platform; one goes to the independent KeyHalve rail. No single party —
-//    not the platform, not KeyHalve — can read or reassemble the key.
-const { retrievalId, key } = await client.createEndCellIntent({
-  documentType: "ssn_card",
-  payload: { ssn: "123-45-6789", name: "Jane Doe" },
-  // holders defaults to ["keyhalve", "platform"] → a 3-of-3 split with ShareA
+// 1. Issuer side: seal. The key is split three ways: `key` is the QR's piece;
+//    one piece goes to the platform, one to the independent KeyHalve rail.
+//    `qrMac` is the document's one-time anti-fake code.
+const { retrievalId, key, qrMac } = await client.createIntent({
+  documentType: "invoice",
+  payload: { invoiceNumber: "INV-1042", total: 1500, due: "2027-01-15" },
 });
 
-// retrievalId is public (e.g. "vp_abc123def456") — embed in a QR code.
-// key (ShareA) is secret — deliver it ONLY to the intended verifier, out-of-band.
+// The URL the QR encodes: the code rides as ?m=, the key in the #key= fragment.
+const url = buildVerifyUrl(retrievalId, key, { qrMac });
 
-// 2. Verifier side — fetch and decrypt (no API key needed). verifyIntent
-//    fetches the platform share + the rail share (the rail's Ed25519 signature
-//    is verified against a PINNED key, fail-closed), recombines in memory,
-//    decrypts locally, and re-checks the commitment hash.
-const result = await client.verifyIntent<{ ssn: string; name: string }>(retrievalId, key);
+// 2. Verifier side (no API key needed): verifyIntent fetches the platform and
+//    rail pieces (the rail's signature is checked against a key pinned in the
+//    SDK), rebuilds the key in memory, decrypts and re-checks the commitment.
+const result = await client.verifyIntent<{ invoiceNumber: string; total: number }>(
+  retrievalId,
+  key,
+  { qrMac },
+);
 
-console.log(result.payload);             // { ssn: "123-45-6789", name: "Jane Doe" }
-console.log(result.integrityVerified);   // true — commitment hash matched
-console.log(result.issuer);              // "Acme Bank"
-console.log(result.issuerVerified);      // true
+console.log(result.payload);             // { invoiceNumber: "INV-1042", total: 1500, ... }
+console.log(result.integrityVerified);   // true: the commitment matched
+console.log(result.issuer);              // "Acme Corp"
+console.log(result.issuerVerified);      // true once Acme's business is verified
 ```
 
-> **Simpler 2-share option:** `createIntent()` defaults to split-key — the key is
-> split between the document and the platform only, with no independent rail
-> share, so the platform alone could reconstruct. Prefer **End-Cell** above when
-> independence from the platform matters.
+> **The anti-fake code.** The KeyHalve rail issues `qrMac` once, when the
+> document is sealed. The verify URL must carry it (`buildVerifyUrl(..., { qrMac })`,
+> `embedQr` and `sealDocument` do this), or the document does not open: the
+> verifier gets `qr_mac_required` or `qr_mac_invalid`. Keep it with the document.
 
 ### One-call document seal (`sealDocument`) — recommended for PDFs
 
@@ -69,7 +70,7 @@ PDF** carries the verify QR — `result.sealMode` is `"sidecar"`, the certificat
 is `result.sealedPdf`, and the untouched original is `result.originalFile`
 (hand out both). Scanning the certificate's QR decrypts back to the original,
 the same flow as a stamped PDF. Type is detected by magic bytes, not the
-extension; nothing is ever converted (blindness is preserved). All crypto is
+extension; nothing is ever converted. All crypto is
 local: the AES-256 key is End-Cell split (QR +
 KeyHalve rail + platform), and neither the key nor the plaintext ever leaves
 your process. Requires an account-linked API key with `intent:create` plus the
@@ -234,19 +235,9 @@ const rect = resolveQrRect(placement, pageWidthPt, pageHeightPt); // → { x, y,
 
 ## How it works
 
-**End-Cell (recommended, 3-share):**
-
-1. `createEndCellIntent` generates a fresh 256-bit key, encrypts your payload locally with AES-256-GCM, computes a SHA-256 commitment hash of the plaintext, and XOR-splits the key three ways: **ShareA** (returned to you, rides the QR), one share held by the platform, and one share held by the independent **KeyHalve rail**. Only ciphertext + commitment hash + the two escrowed shares leave your box — never the full key.
-2. The verifier calls `verifyIntent`, which fetches the platform share and the rail share (the rail's Ed25519 signature is verified against a pinned key, fail-closed), recombines all three shares in memory, decrypts locally, and re-checks the commitment hash. **The full key never exists on any single system.**
-
-**Split-key (2-share, the `createIntent` default):**
-
-1. `createIntent` generates a fresh 256-bit key, encrypts your payload locally with AES-256-GCM, computes a SHA-256 commitment hash of the plaintext, and POSTs only the ciphertext + hash to `POST /v1/intent`.
-2. The API returns a public `retrieval_id` and stores the ciphertext + commitment hash.
-3. You hand the verifier the `retrievalId` and the `key` through your own secure channel.
-4. The verifier calls `verifyIntent`, which fetches `GET /v1/intent/:id`, decrypts the ciphertext locally, then recomputes the commitment hash and compares — any server-side tampering would change the hash.
-
-The key is generated client-side, used client-side, and transmitted client-side. ValidPay can never read the payload.
+1. `createIntent` (or `sealDocument` / `createFileIntent` for files) generates a fresh 256-bit key, encrypts your payload locally with AES-256-GCM, computes a SHA-256 commitment over the encrypted copy, and splits the key three ways: the QR's piece (returned to you as `key`), one piece for the platform and one for the independent **KeyHalve rail**. Only the encrypted copy, the commitment and the two server pieces leave your process, never the full key.
+2. The rail issues the document's one-time anti-fake code (`qrMac`). The verify URL carries it as `?m=`, the key piece in the `#key=` fragment (which browsers never send to a server).
+3. The verifier calls `verifyIntent`, which fetches the platform piece and the rail piece (the rail's Ed25519 signature is checked against a key pinned in the SDK, and its content binding against the encrypted copy received), rebuilds the key in memory, decrypts locally and re-checks the commitment. Any change to the stored copy is detected.
 
 ## API reference
 
@@ -255,42 +246,39 @@ The key is generated client-side, used client-side, and transmitted client-side.
 | Option    | Type                | Default                     | Notes                                       |
 | --------- | ------------------- | --------------------------- | ------------------------------------------- |
 | `apiKey`  | `string` (required) | —                           | Your ValidPay issuer API key.               |
-| `baseUrl` | `string`            | `"https://api.validpay.com"` | Override for staging or self-hosted setups. |
+| `baseUrl` | `string`            | `"https://api.validpay.com"` | Override for staging setups.                |
 | `timeout` | `number`            | `30000`                     | Request timeout (ms).                       |
 | `fetch`   | `typeof fetch`      | global `fetch`              | Inject a custom fetch (useful for testing). |
 
-### End-Cell (recommended)
+### Sealing
 
-#### `client.createEndCellIntent({ documentType, payload, holders?, validFrom?, validUntil?, onBehalfOf? }) → { retrievalId, key }`
+#### `client.createIntent({ documentType, payload, validFrom?, validUntil?, onBehalfOf? }) → { retrievalId, key, qrMac? }`
 
-KeyHalve's blind-rail flow. Generates a key, encrypts `JSON.stringify(payload)`, and XOR-splits the key into **ShareA** (returned as `key`, for the QR) plus one share per holder. `holders` defaults to `["keyhalve", "platform"]` → a **3-of-3** split: the independent KeyHalve rail share + the platform share + ShareA. No single party can read or reassemble the key. Verify with `verifyIntent` (below), which fetches the platform + rail shares, verifies the rail's Ed25519 signature against a **pinned** key (fail-closed), recombines in memory, and decrypts. **The full key never exists on any single system.** Requires the API deployment to have End-Cell issuance enabled.
+Encrypts `JSON.stringify(payload)` and seals it with End-Cell (the three-way split). `key` is the QR's piece; `qrMac` is the one-time anti-fake code the verify URL must carry. **The full key is never sent to the API.**
 
-```ts
-const { retrievalId, key } = await client.createEndCellIntent({
-  documentType: "ssn_card",
-  payload: { ssn: "123-45-6789" },
-});
-const result = await client.verifyIntent(retrievalId, key); // one call handles all share models
-```
+#### `client.createEndCellIntent({ documentType, payload, holders?, ... }) → { retrievalId, key, qrMac? }`
 
-### Core
+The same seal with an explicit `holders` list (default `["keyhalve", "platform"]`).
 
-#### `client.createIntent({ documentType, payload, validFrom?, validUntil?, splitKey?, onBehalfOf? }) → { retrievalId, key }`
+#### `client.createFileIntent({ documentType, file, fileName?, fileContentType?, ... }) → { retrievalId, key, qrMac? }`
 
-Generates a key, encrypts `JSON.stringify(payload)`, posts ciphertext + commitment hash to `/v1/intent`. Defaults to **split-key** (2-share): the returned `key` is Share A and Share B goes to the platform — neither alone decrypts, but there is **no independent rail share** (the platform alone could reconstruct). For independence from the platform, prefer **`createEndCellIntent`** above. Pass `splitKey: false` for the legacy single-key flow. **The full key is never sent to the API.**
+The same seal for raw file bytes; pair it with `embedQr` to stamp the QR afterwards. For PDFs prefer `sealDocument`, which stamps the QR before sealing so the distributed file is the sealed one.
 
-#### `client.createIntentBatch(items[]) → { retrievalId, key }[]`
+#### Retired
 
-Same as `createIntent` for up to 100 intents in a single request. Each item gets a unique AES key; results match the input order.
+The API has refused these seals since 2026-07-22, so the SDK refuses them locally with a `ValidPayError`: `createSplitKeyIntent()` and `createSelectiveIntent()` (code `retired`), and `createIntentBatch()` (code `legacy_batch_retired`). Passing `splitKey` to `createIntent` / `createFileIntent` still sends the old body (kept only for an operator's emergency rollback) and the API answers `400 legacy_seal_disabled`.
 
-#### `client.verifyIntent<T>(retrievalId, key) → VerifyIntentResult<T>`
+### Verifying
 
-Fetches the intent and decrypts the payload locally. Verifies the commitment hash. Handles BOTH payload kinds: JSON field payloads parse as before (`payloadKind: "json"`), and seal-at-source v0.2 **document seals** (`sealDocument` / the dashboard wizard — the decrypted bytes are the raw stamped file) return `payloadKind: "document"` with `document: { contentType, byteSize, declaredByteSize, sha256 }`, where `sha256` fingerprints the decrypted artifact. Throws `ValidPayError`:
+#### `client.verifyIntent<T>(retrievalId, key, { qrMac? }) → VerifyIntentResult<T>`
 
-- `decryption_failed` — wrong key or tampered ciphertext (GCM auth-tag failure)
-- `integrity_failure` — commitment hash mismatch (server-side tampering detected)
-- `intent_revoked` — the intent has been revoked
-- `split_key_required` / `selective_disclosure_required` — use the specialised verify method
+Fetches the sealed copy and decrypts it locally. Pass the verify URL's `?m=` value as `qrMac`. Verifies the commitment. Handles both payload kinds: JSON payloads (`payloadKind: "json"`) and **document seals** from `sealDocument` / the dashboard (`payloadKind: "document"`, with `document: { contentType, byteSize, declaredByteSize, sha256 }`). Documents sealed before 2026-07-22 (two-share or per-field) still verify. Throws `ValidPayError`:
+
+- `qr_mac_required` / `qr_mac_invalid`: the anti-fake code is missing or not this document's
+- `decryption_failed`: wrong key or a changed encrypted copy (GCM tag check)
+- `integrity_failure`: the commitment does not match
+- `intent_revoked`: the document has been revoked
+- `split_key_required` / `selective_disclosure_required`: an old document that needs the specialised verify method
 
 ```ts
 interface VerifyIntentResult<T> {
@@ -307,38 +295,16 @@ interface VerifyIntentResult<T> {
 }
 ```
 
-### Split-key (Patent C) — the `createIntent` default (2-share)
-
-All documents created with SDK v0.4+ use split-key by default — `createIntent`
-returns Share A and stores Share B at the API; `verifyIntent` detects a
-split-key intent, fetches Share B from `/v1/intent/:id/fragment`,
-XOR-combines, and decrypts:
-
-```ts
-const { retrievalId, key: shareA } = await client.createIntent({
-  documentType: "ssn_card",
-  payload: { ssn: "123-45-6789" },
-});
-// shareA goes in the QR; shareB stays at the API.
-
-const result = await client.verifyIntent(retrievalId, shareA);
-```
-
-Backward compatibility: `createIntent({ ..., splitKey: false })` gives the
-legacy single-key flow; `createSplitKeyIntent()` is a deprecated alias of
-`createIntent()` (emits a `DeprecationWarning`); `verifySplitKeyIntent()`
-still works.
-
 ### Platform delegation — `onBehalfOf`
 
 If you integrate as a **platform** and seal on behalf of the businesses you
 serve, name the business on each seal. The verifier sees that business as the
 issuer ("who"), attributed *through* your platform ("through whom"), at the
-`delegated` trust rung. The businesses never touch ValidPay — no account, no
-login — and ValidPay stays blind to the document contents.
+`delegated` trust rung. The businesses never touch ValidPay: no account, no
+login.
 
 ```ts
-const { retrievalId, key } = await client.createIntent({
+const { retrievalId, key, qrMac } = await client.createIntent({
   documentType: "lease",
   payload: { unit: "4B", term: "12mo" },
   onBehalfOf: {
@@ -347,7 +313,7 @@ const { retrievalId, key } = await client.createIntent({
   },
 });
 
-const result = await client.verifyIntent(retrievalId, key);
+const result = await client.verifyIntent(retrievalId, key, { qrMac });
 result.issuer;            // "Smith Properties LLC"
 result.verificationLevel; // "delegated"
 result.delegatedBy;       // { platform: "Your Platform", platformLevel: "domain" }
@@ -357,26 +323,14 @@ Same `ref` ⇒ same tracked business (its documents and verification counts roll
 up). A sub-issuer surfaces as `delegated` only once **your** platform account is
 domain-verified; until then its documents show as unverified.
 
-### Selective disclosure (Patent E)
+### Documents sealed before 2026-07-22
 
-```ts
-const { retrievalId, key } = await client.createSelectiveIntent({
-  documentType: "check",
-  payload: { amount: 1500, payee: "Alice", memo: "rent" },
-  disclosurePolicy: {
-    bank: ["amount"],
-    auditor: ["amount", "payee"],
-  },
-});
+Two-share and per-field (selective disclosure) documents sealed with older
+versions keep verifying: `verifyIntent` handles two-share ones, and
+`verifySelectiveIntent(retrievalId, key, role)` reads the fields a role may see
+in a per-field one. New seals of either kind are retired.
 
-const bankView = await client.verifySelectiveIntent(retrievalId, key, "bank");
-// { amount: 1500, payee: "[REDACTED]", memo: "[REDACTED]" }
-
-const fullView = await client.verifySelectiveIntent(retrievalId, key, "full");
-// { amount: 1500, payee: "Alice", memo: "rent" }
-```
-
-### Audit + list (Prompt 080)
+### Audit and list
 
 When you need to reconcile your own records against ValidPay — "how many intents did I create this month, and which got scanned?" — use the audit endpoints. **Metadata only; no ciphertext, no key material.**
 
@@ -389,7 +343,7 @@ const { intents, total } = await client.listIntents({
 //   total: 142
 //   intents[0]: {
 //     retrievalId: "vp_abc123def456",
-//     documentType: "check",
+//     documentType: "invoice",
 //     status: "active",
 //     createdAt: "2026-06-04T15:52:25Z",
 //     verificationCount: 3,
@@ -404,7 +358,7 @@ const meta = await client.getIntent("vp_abc123def456");
 
 Filters: `since` / `until` (ISO datetime), `status` (`active` | `revoked`), `documentType`, `limit` (≤200), `offset`, `order` (`asc` | `desc`).
 
-### Revocation (Patent H)
+### Revocation
 
 ```ts
 await client.revokeIntent(retrievalId, "stop payment requested");
@@ -455,10 +409,10 @@ All SDK errors throw `ValidPayError` with a stable `code`:
 | `decryption_failed`             | Wrong key, or ciphertext tampered (GCM auth-tag failure).     |
 | `integrity_failure`             | Commitment hash didn't match — server tampering detected.     |
 | `intent_revoked`                | The intent has been revoked.                                  |
-| `split_key_required`            | Intent uses split-key; use `verifySplitKeyIntent` instead.    |
+| `split_key_required`            | An old two-share document; use `verifySplitKeyIntent`.          |
 | `selective_disclosure_required` | Intent uses per-field encryption; use `verifySelectiveIntent`. |
 | `invalid_role`                  | Role not present in the disclosure policy.                    |
-| `missing_fragment`              | API did not return a key fragment for a split-key intent.     |
+| `missing_fragment`              | API did not return a key piece for an old two-share document.  |
 | `network_error`                 | `fetch` itself rejected (DNS, TCP, abort, etc.).              |
 | `http_error`                    | API returned non-2xx with no machine-readable error.          |
 | `not_found`                     | API returned 404 (e.g. unknown retrieval ID).                 |
@@ -490,7 +444,7 @@ When the API itself rejects a request, the response body carries a canonical `co
 
 The full list lives in [`ValidPay-API/src/errorCodes.ts`](https://github.com/ValidPay-io/ValidPay-API/blob/main/src/errorCodes.ts).
 
-### Webhook verification (Prompt 079)
+### Webhook verification
 
 ValidPay POSTs intent events (`intent.created`, `intent.verified`, `intent.revoked`, `intent.reinstated`) to URLs you register via `POST /v1/webhooks`. Every delivery carries an HMAC signature in the `X-ValidPay-Signature` header — verify it before trusting the body:
 

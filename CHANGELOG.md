@@ -6,6 +6,29 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Prepared for the 0.10.x release that has waited since July; publishing is on
+Mike's word.
+
+### Changed — BREAKING
+
+- **`createFileIntent()` seals with End-Cell by default**, the same rule as
+  `createIntent()`: no explicit `splitKey` means a three-way split of the file
+  bytes, returning the QR's piece as `key` and the one-time `qrMac`.
+- **`createSplitKeyIntent()` and `createSelectiveIntent()` are retired**: they
+  throw `ValidPayError` code `retired` locally instead of a server `400`.
+  Documents sealed with them before 2026-07-22 still verify.
+
+### Documentation
+
+- README and package description rewritten in ValidPay's approved words
+  (End-Cell, "the key is split three ways", tamper-evident; a scan shows what
+  was sealed for a person to compare, it does not prove the paper). Every
+  example uses the live calls and carries the anti-fake code (`qrMac`). The
+  README says the package is ESM-only. Keywords no longer include
+  "split-key", "blind-escrow" or "check-fraud".
+- Entries below use words ValidPay no longer uses for the product; they are
+  kept as history.
+
 ## [0.10.0] - 2026-07-22
 
 ### Changed — BREAKING
