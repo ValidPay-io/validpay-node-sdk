@@ -15,7 +15,7 @@ export interface ValidPayClientOptions {
  * The verifier sees that business as the issuer ("who"), attributed through your
  * platform ("through whom"), at the `delegated` trust rung.
  *
- * ValidPay stays blind to the document contents — this is identity only.
+ * This is identity only: it says nothing about the document contents.
  */
 export interface OnBehalfOf {
   /** Your OWN id for this business. The dedupe key: same `ref` ⇒ same tracked
@@ -31,7 +31,7 @@ export interface CreateIntentParams {
   validFrom?: string;
   validUntil?: string;
   /**
-   * Split-key protection (Patent C). Default `true` since 0.4.0: the
+   * Deprecated legacy key model (two-share). Omit it: createIntent seals with End-Cell. Before 0.10.0: the
    * returned `key` is Share A of the AES key and Share B is stored on
    * the ValidPay server — neither alone decrypts. Set `false` for the
    * legacy single-key flow where `key` is the full AES key.
@@ -43,7 +43,7 @@ export interface CreateIntentParams {
 
 /**
  * Params for {@link ValidPayClient.createEndCellIntent} (End-Cell, CVCP Layer 6B).
- * Generalises split-key to an n-of-n XOR across ShareA (returned as `key`, embed in
+ * Generalises the two-share seal to an n-of-n XOR across ShareA (returned as `key`, embed in
  * the QR) + one mandatory piece per server-side holder. The full key never exists on
  * any single party.
  */
@@ -54,7 +54,7 @@ export interface EndCellIntentParams {
   validUntil?: string;
   /**
    * Server-side holders, one mandatory XOR piece each. Defaults to
-   * `["keyhalve", "platform"]` (the blind rail + the platform) → a 3-of-3 split with
+   * `["keyhalve", "platform"]` (the KeyHalve rail + the platform) → a 3-of-3 split with
    * the receiver's ShareA. Provide more to elect additional independent holders.
    */
   holders?: string[];
@@ -73,7 +73,7 @@ export interface CreateFileIntentParams {
   fileContentType?: string;
   validFrom?: string;
   validUntil?: string;
-  /** Split-key protection (Patent C). Default `true`. */
+  /** Deprecated legacy key model; omit it (End-Cell is the default). */
   splitKey?: boolean;
   /** Seal on behalf of one of your businesses (platform delegation). */
   onBehalfOf?: OnBehalfOf;
@@ -212,6 +212,8 @@ export interface RawIntentResponse {
   split_key?: boolean;
   /** End-Cell (CVCP Layer 6B): key split n-of-n XOR across ShareA + server pieces. */
   end_cell?: boolean;
+  /** The rail piece was deposited content-bound: verify requires sig_v 2. */
+  rail_binding?: boolean;
   revocation_reason?: string;
   revoked_at?: string;
   verification_level?: "none" | "delegated" | "domain" | "business";
@@ -314,9 +316,38 @@ export interface RawRevocationHistoryResponse {
   }>;
 }
 
+/** Response fields that hold key material. An error never carries them
+ *  (second reader on the kits): `details` keeps every other field of the
+ *  response and shows these as "[withheld]". */
+export const KEY_MATERIAL_FIELDS: ReadonlySet<string> = new Set([
+  "piece",
+  "pieces",
+  "fragment_b",
+  "key_fragment_b",
+  "sig",
+  "commitment_sig",
+  "key",
+  "share_a",
+  "shareA",
+]);
+
+function withholdKeyMaterial(value: unknown, depth = 0): unknown {
+  if (depth > 8) return "[withheld]";
+  if (Array.isArray(value)) return value.map((v) => withholdKeyMaterial(v, depth + 1));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = KEY_MATERIAL_FIELDS.has(k) ? "[withheld]" : withholdKeyMaterial(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 export class ValidPayError extends Error {
   readonly code: string;
   readonly status?: number;
+  /** The error body or extra context; key material is always "[withheld]". */
   readonly details?: unknown;
 
   constructor(
@@ -328,6 +359,6 @@ export class ValidPayError extends Error {
     this.name = "ValidPayError";
     this.code = code;
     this.status = options.status;
-    this.details = options.details;
+    this.details = withholdKeyMaterial(options.details);
   }
 }

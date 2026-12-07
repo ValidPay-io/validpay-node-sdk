@@ -91,7 +91,7 @@ function emitSplitKeyDeprecation(): void {
   splitKeyDeprecationEmitted = true;
   const message =
     "createSplitKeyIntent() is deprecated since @validpay/node-sdk 0.4.0: " +
-    "createIntent() uses split-key protection by default. Call createIntent() instead.";
+    "createIntent() seals with End-Cell (the key is split three ways). Call createIntent() instead.";
   if (typeof process !== "undefined" && typeof process.emitWarning === "function") {
     process.emitWarning(message, "DeprecationWarning");
   } else {
@@ -262,7 +262,7 @@ export class ValidPayClient {
     return {
       retrievalId: data.retrieval_id,
       key: shareA,
-      ...(data.qr_mac ? { qrMac: data.qr_mac } : {}),
+      qrMac: requireQrMac(data.retrieval_id, data.qr_mac),
     };
   }
 
@@ -273,7 +273,7 @@ export class ValidPayClient {
    * AES-256-GCM-encrypts the raw `file` bytes directly and registers them with
    * file metadata — so a verifier decrypts back the exact original bytes for a
    * byte-for-byte match and downloads them with the correct content type.
-   * Split-key protection (Patent C) is on by default.
+   * Seals with End-Cell unless `splitKey` is given (see above).
    */
   async createFileIntent(params: CreateFileIntentParams): Promise<CreateIntentResult> {
     if (!params.documentType) {
@@ -286,6 +286,13 @@ export class ValidPayClient {
       throw new ValidPayError("invalid_argument", "file is empty");
     }
     validateTimeLock(params.validFrom, params.validUntil);
+
+    // VP-126: the same rule as createIntent: no explicit splitKey => a real
+    // 3-of-3 End-Cell seal (the API refuses the legacy body since 2026-07-22).
+    if (params.splitKey === undefined) {
+      return this.createEndCellFileIntent(params);
+    }
+    emitLegacySealDeprecation();
 
     const splitKey = params.splitKey !== false;
     const fullKey = generateKey();
@@ -334,6 +341,51 @@ export class ValidPayClient {
       retrievalId: data.retrieval_id,
       key: resultKey,
       ...(data.qr_mac ? { qrMac: data.qr_mac } : {}),
+    };
+  }
+
+  /** End-Cell seal of raw file bytes: the file-mode twin of
+   *  {@link createEndCellIntent} (ShareA as `key`, rail + platform pieces,
+   *  the one-time `qrMac`). */
+  private async createEndCellFileIntent(
+    params: CreateFileIntentParams,
+  ): Promise<CreateIntentResult> {
+    const holders = ["keyhalve", "platform"];
+    const fullKey = generateKey();
+    const parts = splitKeyPieces(fullKey, holders.length);
+    const shareA = parts[0]!;
+    const pieces = holders.map((holder, i) => ({ holder, piece: parts[i + 1]! }));
+
+    const aad = buildAad(params.documentType, params.validFrom, params.validUntil);
+    const encrypted_payload = encryptBytes(params.file, fullKey, aad);
+    const body: Record<string, unknown> = {
+      document_type: params.documentType,
+      encrypted_payload,
+      commitment_hash: commitmentHash(encrypted_payload),
+      encryption_version: 2,
+      end_cell: true,
+      pieces,
+      file_size_bytes: params.file.length,
+    };
+    if (params.fileName !== undefined) body["file_name"] = params.fileName;
+    if (params.fileContentType !== undefined) body["file_content_type"] = params.fileContentType;
+    if (params.validFrom !== undefined) body["valid_from"] = params.validFrom;
+    if (params.validUntil !== undefined) body["valid_until"] = params.validUntil;
+    if (params.onBehalfOf !== undefined) body["on_behalf_of"] = params.onBehalfOf;
+
+    const data = await this.request<RawCreateIntentResponse>("POST", "/v1/intent", {
+      body,
+      auth: true,
+    });
+    if (!data?.retrieval_id) {
+      throw new ValidPayError("invalid_response", "API response missing retrieval_id", {
+        details: data,
+      });
+    }
+    return {
+      retrievalId: data.retrieval_id,
+      key: shareA,
+      qrMac: requireQrMac(data.retrieval_id, data.qr_mac),
     };
   }
 
@@ -448,7 +500,7 @@ export class ValidPayClient {
         "This intent uses selective field disclosure. Use verifySelectiveIntent(retrievalId, key, role) instead.",
       );
     }
-    // Split-Key Verification (Patent C). Since 0.4.0 split-key is the
+    // Old two-share documents (sealed before 2026-07-22): until then two-share was the
     // default issue path, so the key the caller holds is Share A — fetch
     // Share B from the fragment endpoint and XOR-combine, so the natural
     // createIntent -> verifyIntent round trip keeps working.
@@ -472,6 +524,8 @@ export class ValidPayClient {
           retrievalId,
           commitmentHash(data.encrypted_payload),
           qrMac,
+          // The API's own answer decides whether the rail must answer sig_v 2.
+          data.rail_binding === true,
         ),
       ]);
       decryptionKey = combineKeyPieces(key, [...platformPieces, railPiece]);
@@ -498,19 +552,24 @@ export class ValidPayClient {
     return buildVerifyResult<T>(data, payload, integrityVerified, payloadKind, document);
   }
 
-  // === Split-key (Patent C) ===
+  // === Old two-share documents ===
 
   /**
-   * @deprecated Since 0.4.0 `createIntent()` uses split-key protection by
-   * default, so this alias adds nothing. Call `createIntent()` instead.
+   * @deprecated Since 0.4.0 `createIntent()` seals without this alias (End-Cell
+   * since 0.10.0), so this alias adds nothing. Call `createIntent()` instead.
    * Kept so 0.3.x code keeps working; will be removed in 1.0.
    */
-  async createSplitKeyIntent(params: CreateIntentParams): Promise<CreateIntentResult> {
-    emitSplitKeyDeprecation();
-    return this.createIntent({ ...params, splitKey: true });
+  async createSplitKeyIntent(_params: CreateIntentParams): Promise<CreateIntentResult> {
+    // VP-126: it could only send the two-share body the API refuses (400)
+    // since 2026-07-22. Say so locally instead of a server error.
+    throw new ValidPayError(
+      "retired",
+      "createSplitKeyIntent() is retired: the API refuses two-share seals since 2026-07-22. " +
+        "Call createIntent(), which seals with End-Cell (3-of-3). Old two-share documents still verify.",
+    );
   }
 
-  /** Fetch Share B from the public fragment endpoint (Patent C). */
+  /** Fetch Share B of an old two-share document from the public fragment endpoint. */
   private async fetchFragmentB(retrievalId: string): Promise<string> {
     const frag = await this.request<RawFragmentResponse>(
       "GET",
@@ -604,86 +663,18 @@ export class ValidPayClient {
     return buildVerifyResult<T>(data, payload, integrityVerified, payloadKind, document);
   }
 
-  // === Selective disclosure (Patent E) ===
+  // === Old per-field documents ===
 
   async createSelectiveIntent(params: SelectiveIntentParams): Promise<CreateIntentResult> {
-    if (!params.documentType) {
-      throw new ValidPayError("invalid_argument", "documentType is required");
-    }
-    if (!params.payload || Object.keys(params.payload).length === 0) {
-      throw new ValidPayError("invalid_argument", "payload must be a non-empty object");
-    }
-    if (!params.disclosurePolicy || Object.keys(params.disclosurePolicy).length === 0) {
-      throw new ValidPayError(
-        "invalid_argument",
-        "disclosurePolicy must be a non-empty object",
-      );
-    }
-    validateTimeLock(params.validFrom, params.validUntil);
-
-    for (const [role, fields] of Object.entries(params.disclosurePolicy)) {
-      if (!Array.isArray(fields)) {
-        throw new ValidPayError(
-          "invalid_argument",
-          `disclosurePolicy['${role}'] must be an array`,
-        );
-      }
-      for (const f of fields) {
-        if (!(f in params.payload)) {
-          throw new ValidPayError(
-            "invalid_argument",
-            `Field '${f}' in role '${role}' not found in payload`,
-          );
-        }
-      }
-    }
-
-    const masterKey = generateKey();
-    const { encryptedFields, fieldKeys } = encryptFields(params.payload);
-    const keyMap = buildKeyMap(fieldKeys, params.disclosurePolicy);
-    const encrypted_key_map = encrypt(JSON.stringify(keyMap), masterKey);
-
-    const envelope = JSON.stringify(encryptedFields);
-    // Commitment v2: hash the transported ciphertext envelope, not the
-    // plaintext (C-1). Role-independent at verify time.
-    const commitment_hash = commitmentHash(envelope);
-
-    let qrKey = masterKey;
-    let key_fragment_b: string | undefined;
-    if (params.splitKey) {
-      const [shareA, shareB] = splitKeyFn(masterKey);
-      qrKey = shareA;
-      key_fragment_b = shareB;
-    }
-
-    const body: Record<string, unknown> = {
-      document_type: params.documentType,
-      encrypted_payload: envelope,
-      commitment_hash,
-      selective_disclosure: true,
-      disclosure_policy: JSON.stringify(params.disclosurePolicy),
-      encrypted_key_map,
-      split_key: !!params.splitKey,
-    };
-    if (key_fragment_b !== undefined) body["key_fragment_b"] = key_fragment_b;
-    if (params.validFrom !== undefined) body["valid_from"] = params.validFrom;
-    if (params.validUntil !== undefined) body["valid_until"] = params.validUntil;
-    if (params.onBehalfOf !== undefined) body["on_behalf_of"] = params.onBehalfOf;
-
-    const data = await this.request<RawCreateIntentResponse>("POST", "/v1/intent", {
-      body,
-      auth: true,
-    });
-    if (!data?.retrieval_id) {
-      throw new ValidPayError("invalid_response", "API response missing retrieval_id", {
-        details: data,
-      });
-    }
-    return {
-      retrievalId: data.retrieval_id,
-      key: qrKey,
-      ...(data.qr_mac ? { qrMac: data.qr_mac } : {}),
-    };
+    // VP-126: per-field seals are not End-Cell seals, the only kind the API
+    // accepts since 2026-07-22 (it answered 400). Old ones still verify with
+    // verifySelectiveIntent().
+    void params;
+    throw new ValidPayError(
+      "retired",
+      "createSelectiveIntent() is retired: the API accepts only End-Cell seals since 2026-07-22, " +
+        "and per-field seals are not one. Seal the document with createIntent() or sealDocument().",
+    );
   }
 
   async verifySelectiveIntent(
@@ -786,7 +777,7 @@ export class ValidPayClient {
     return buildVerifyResult(data, payload, integrityVerified);
   }
 
-  // === Revocation (Patent H) ===
+  // === Revocation ===
 
   async revokeIntent(retrievalId: string, reason?: string): Promise<RevocationResult> {
     if (!retrievalId) {
@@ -986,6 +977,21 @@ function checkCommitment(data: {
 function aadFor(data: RawIntentResponse): string | undefined {
   if ((data.encryption_version ?? 1) < 2) return undefined;
   return buildAad(data.document_type ?? "", data.valid_from, data.valid_until);
+}
+
+/**
+ * Second reader on the kits: an End-Cell 201 without the anti-fake code would
+ * give a verify URL with no `?m=`, which stops opening once the rail requires
+ * the code. Fail loudly instead of returning that result.
+ */
+function requireQrMac(retrievalId: string, qrMac: unknown): string {
+  if (typeof qrMac === "string" && QR_MAC_RE.test(qrMac)) return qrMac;
+  throw new ValidPayError(
+    "qr_mac_missing",
+    `The API sealed ${retrievalId} but returned no anti-fake code (qr_mac), so no verify URL ` +
+      "can be built for it. Revoke it (revokeIntent) and seal again; if this repeats, contact ValidPay support.",
+    { details: { retrievalId } },
+  );
 }
 
 function computeTimeLockStatus(

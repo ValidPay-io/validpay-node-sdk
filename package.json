@@ -1,7 +1,7 @@
 {
   "name": "@validpay/node-sdk",
   "version": "0.10.0",
-  "description": "Official ValidPay Node.js SDK — client-side AES-256-GCM encryption + commitment hashing + split-key + selective disclosure + revocation + QR placement. Zero required production dependencies.",
+  "description": "Official ValidPay Node.js SDK: seal documents with End-Cell (a three-way key split), stamp the QR, verify. Client-side AES-256-GCM. Zero required production dependencies.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,7 +17,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.build.json",
+    "build": "tsc -b tsconfig.build.json --force",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -b tsconfig.contract.json && tsc --noEmit",
@@ -31,11 +31,9 @@
     "encryption",
     "aes-256-gcm",
     "document-verification",
-    "check-fraud",
-    "authentication",
-    "selective-disclosure",
-    "split-key",
-    "blind-escrow"
+    "tamper-evident",
+    "document-sealing",
+    "qr-code"
   ],
   "homepage": "https://github.com/ValidPay-io/validpay-node-sdk",
   "repository": {

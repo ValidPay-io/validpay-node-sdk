@@ -1,7 +1,7 @@
 /**
  * smart-place driver (SDK half): turn a PDF's pages into obstacle boxes and
  * run the shared chooseClearRect contract over them — ALL LOCALLY. The
- * document bytes never leave this process; the server never sees the page.
+ * document bytes never leave this process; the page is analysed here, not on a server.
  *
  * `pdfjs-dist` is an OPTIONAL peer dependency (same pattern as `pdf-lib` /
  * `qrcode`): it is loaded lazily and only needed when a caller asks for
@@ -318,7 +318,7 @@ function widthLadder(hi: number, lo: number): number[] {
 }
 
 /**
- * LOGO-AWARE, SIZE-ADAPTIVE placement (Mike, Prompt 159): "each document is
+ * LOGO-AWARE, SIZE-ADAPTIVE placement (Prompt 159): "each document is
  * different — size it properly and place it properly; go as large as the clear
  * space allows so the logo shows when there's room, shrink only when cramped."
  *

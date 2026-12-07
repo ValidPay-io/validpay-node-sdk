@@ -268,3 +268,88 @@ describe("fetchRailPiece — anti-fake QR MAC (?m=)", () => {
     ).rejects.toMatchObject({ code: "rail_unreachable" });
   });
 });
+
+describe("rail_binding (ValidPay Command, 12-07): sig_v 2 is required exactly when the API says so", () => {
+  const v1Body = (k: KeyObject) => ({ holder: "keyhalve", piece: PIECE, sig: sig(k, INTENT, PIECE), alg: "ed25519" });
+  const v2Body = (k: KeyObject) => ({
+    ...v1Body(k),
+    sig_v: 2,
+    commitment: COMMITMENT,
+    commitment_sig: sigV2(k, INTENT, PIECE, COMMITMENT),
+  });
+
+  it("flag + content-bound answer: accepted", async () => {
+    const { privateKey, spkiB64 } = makeKey();
+    const f = vi.fn().mockResolvedValue(resp(v2Body(privateKey)));
+    await expect(fetchRailPiece(f, "https://rail.test", spkiB64, INTENT, COMMITMENT, undefined, true)).resolves.toBe(PIECE);
+  });
+
+  it("flag + v1-only answer: refused (rail_binding_missing)", async () => {
+    const { privateKey, spkiB64 } = makeKey();
+    const f = vi.fn().mockResolvedValue(resp(v1Body(privateKey)));
+    await expect(fetchRailPiece(f, "https://rail.test", spkiB64, INTENT, COMMITMENT, undefined, true)).rejects.toMatchObject({
+      code: "rail_binding_missing",
+    });
+  });
+
+  it("flag + stripped answer (sig_v 2 left, binding fields removed): refused", async () => {
+    const { privateKey, spkiB64 } = makeKey();
+    const body: Record<string, unknown> = v2Body(privateKey);
+    delete body.commitment;
+    delete body.commitment_sig;
+    const f = vi.fn().mockResolvedValue(resp(body));
+    await expect(fetchRailPiece(f, "https://rail.test", spkiB64, INTENT, COMMITMENT, undefined, true)).rejects.toMatchObject({
+      code: "rail_binding_missing",
+    });
+  });
+
+  it("no flag + v1-only answer: still accepted (older documents)", async () => {
+    const { privateKey, spkiB64 } = makeKey();
+    const f = vi.fn().mockResolvedValue(resp(v1Body(privateKey)));
+    await expect(fetchRailPiece(f, "https://rail.test", spkiB64, INTENT, COMMITMENT)).resolves.toBe(PIECE);
+  });
+});
+
+describe("rail_binding: verifyIntent passes the API's own answer to the rail check", () => {
+  async function verifyWith(railBinding: boolean | undefined) {
+    const { ValidPayClient } = await import("../src/client.js");
+    const { generateKey, encrypt } = await import("../src/crypto.js");
+    const { privateKey, spkiB64 } = makeKey();
+    const intent: Record<string, unknown> = {
+      intent_id: "vp_railtest",
+      encrypted_payload: encrypt("{}", generateKey()),
+      status: "active",
+      end_cell: true,
+    };
+    if (railBinding !== undefined) intent.rail_binding = railBinding;
+    const fetchImpl = vi.fn(async (url: unknown) => {
+      const u = String(url);
+      if (u.startsWith("https://rail.test")) {
+        // A v1-only (or stripped) rail answer.
+        return resp({ holder: "keyhalve", piece: PIECE, sig: sig(privateKey, INTENT, PIECE), alg: "ed25519" });
+      }
+      if (u.endsWith("/fragment")) {
+        return new Response(JSON.stringify({ intent_id: INTENT, end_cell: true, holders: ["platform"], pieces: { platform: generateKey() } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify(intent), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const client = new ValidPayClient({
+      apiKey: "k",
+      baseUrl: "https://api.example.test",
+      fetch: fetchImpl as unknown as typeof fetch,
+      railBaseUrl: "https://rail.test",
+      railPublicKeySpki: spkiB64,
+    });
+    return client.verifyIntent(INTENT, generateKey(), { qrMac: "AbCd12-_" }).catch((e: unknown) => e as { code?: string });
+  }
+
+  it("rail_binding: true + a v1-only rail answer -> rail_binding_missing", async () => {
+    expect(((await verifyWith(true)) as { code?: string }).code).toBe("rail_binding_missing");
+  });
+
+  it("no rail_binding -> the v1 answer passes the rail check (it then fails later, at decryption, with these test keys)", async () => {
+    for (const flag of [false, undefined]) {
+      expect(((await verifyWith(flag)) as { code?: string }).code).not.toBe("rail_binding_missing");
+    }
+  });
+});
