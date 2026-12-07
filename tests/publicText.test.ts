@@ -124,3 +124,15 @@ describe("the release (2026-12-07, Command's approved versions)", () => {
     expect(read("CHANGELOG.md")).toContain("**Upgrading from 0.9.0 (breaking): what to change.**");
   });
 });
+
+describe("the publish build (2026-12-07)", () => {
+  // tsc -b trusts its *.tsbuildinfo (kept OUTSIDE dist): after dist was
+  // removed, a plain `tsc -b` failed with TS6305 and emitted nothing, so the
+  // publish step (prepublishOnly -> npm run build) stopped. --force rebuilds
+  // every time.
+  it("the build script always rebuilds, whatever build info is left over", () => {
+    const pkg = JSON.parse(read("package.json"));
+    expect(pkg.scripts.build).toBe("tsc -b tsconfig.build.json --force");
+    expect(pkg.scripts.prepublishOnly).toBe("npm run build");
+  });
+});
