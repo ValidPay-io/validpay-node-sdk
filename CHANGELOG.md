@@ -4,9 +4,19 @@ All notable changes to `@validpay/node-sdk` are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.10.0] - unreleased
 
-Prepared for the next 0.10.x release.
+**Upgrading from 0.9.0 (breaking): what to change.**
+- Every seal now splits the key three ways (End-Cell). Put the one-time
+  anti-fake code in the verify URL: `buildVerifyUrl(retrievalId, key, { qrMac })`.
+  A link without it stops opening once the rail requires the code.
+- Stop calling `createSplitKeyIntent()`, `createSelectiveIntent()` and
+  `createIntentBatch()`: they now throw (`retired`, `legacy_batch_retired`).
+  Call `createIntent()` (or `createFileIntent()` / `sealDocument()`) instead.
+- Handle `qr_mac_missing` on a seal (the document was sealed without its code:
+  revoke it and seal again) and `rail_binding_missing` on a verify (treat the
+  document as not genuine).
+- Documents sealed before keep verifying; nothing to change for them.
 
 ### Changed — BREAKING
 
@@ -17,7 +27,7 @@ Prepared for the next 0.10.x release.
   throw `ValidPayError` code `retired` locally instead of a server `400`.
   Documents sealed with them before 2026-07-22 still verify.
 
-### Documentation
+### Changed
 
 - README and package description rewritten in ValidPay's approved words
   (End-Cell, "the key is split three ways", tamper-evident; a scan shows what
@@ -38,12 +48,8 @@ Prepared for the next 0.10.x release.
   `rail_binding_missing`. Documents without the flag keep the older rule.
 - `ValidPayError.details` never carries key material: pieces, fragments and
   signatures are shown as `"[withheld]"`.
-- The entries below are reworded in today's terms; what each release did is
-  unchanged.
 
-## [0.10.0] - 2026-07-22
-
-### Changed — BREAKING
+### Changed — BREAKING (End-Cell by default)
 
 - **`createIntent()` now seals with 3-of-3 End-Cell by default** (the one-rail
   cut-over). It delegates to `createEndCellIntent()`: the AES-256 key is split

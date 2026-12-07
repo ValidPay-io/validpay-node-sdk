@@ -112,3 +112,15 @@ describe("second reader on the kits (item 2): the CHANGELOG", () => {
     }
   });
 });
+
+describe("the release (2026-12-07, Command's approved versions)", () => {
+  it("package.json and the CHANGELOG name the same version; it is not dated before Mike's publish word", () => {
+    const version = JSON.parse(read("package.json")).version;
+    expect(version).toBe("0.10.0");
+    const top = read("CHANGELOG.md").match(/^## \[([^\]]+)\] - (.+)$/m);
+    expect(top?.[1]).toBe(version);
+    expect(top?.[2]).toBe("unreleased");
+    expect(read("CHANGELOG.md")).not.toMatch(/## \[Unreleased\]/);
+    expect(read("CHANGELOG.md")).toContain("**Upgrading from 0.9.0 (breaking): what to change.**");
+  });
+});
