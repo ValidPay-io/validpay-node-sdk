@@ -212,6 +212,8 @@ export interface RawIntentResponse {
   split_key?: boolean;
   /** End-Cell (CVCP Layer 6B): key split n-of-n XOR across ShareA + server pieces. */
   end_cell?: boolean;
+  /** The rail piece was deposited content-bound: verify requires sig_v 2. */
+  rail_binding?: boolean;
   revocation_reason?: string;
   revoked_at?: string;
   verification_level?: "none" | "delegated" | "domain" | "business";

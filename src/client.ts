@@ -524,6 +524,8 @@ export class ValidPayClient {
           retrievalId,
           commitmentHash(data.encrypted_payload),
           qrMac,
+          // The API's own answer decides whether the rail must answer sig_v 2.
+          data.rail_binding === true,
         ),
       ]);
       decryptionKey = combineKeyPieces(key, [...platformPieces, railPiece]);

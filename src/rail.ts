@@ -86,6 +86,12 @@ export async function fetchRailPiece(
   intentId: string,
   expectedCommitmentHex?: string,
   qrMac?: string,
+  /** The API says the document's rail piece was deposited content-bound
+   *  (`rail_binding: true` on the intent): the rail's answer MUST carry
+   *  sig_v 2 + commitment + commitment_sig, or it is refused
+   *  (`rail_binding_missing`). A stripped rail answer cannot change the API's
+   *  own answer. */
+  requireBinding = false,
 ): Promise<string> {
   const base = railBaseUrl.replace(/\/+$/, "");
   const macQuery = qrMac !== undefined ? `?m=${encodeURIComponent(qrMac)}` : "";
@@ -161,6 +167,12 @@ export async function fetchRailPiece(
   //    stripped/garbled binding can never quietly degrade to custody-only. ──
   const claimsBinding =
     sigV === 2 || json.commitment !== undefined || json.commitment_sig !== undefined;
+  if (requireBinding && (sigV !== 2 || json.commitment === undefined || json.commitment_sig === undefined)) {
+    throw new ValidPayError(
+      "rail_binding_missing",
+      "This document was sealed with a content-bound rail piece, but the rail's answer carries no content binding. Treat this document as not genuine.",
+    );
+  }
   if (claimsBinding) {
     if (typeof json.commitment !== "string" || !COMMITMENT_HEX_RE.test(json.commitment)) {
       throw new ValidPayError("rail_malformed", "Malformed rail response: commitment binding without a valid commitment");

@@ -32,6 +32,10 @@ Prepared for the next 0.10.x release.
   `ValidPayError("qr_mac_missing")`, naming the sealed `retrievalId` (revoke
   it and seal again), instead of returning a result whose verify URL would
   stop opening. `qrMac` is always present on a successful seal.
+- When the API marks a document `rail_binding: true` (its rail piece was
+  deposited content-bound), `verifyIntent` requires the rail's content-bound
+  signature (`sig_v` 2) and refuses a v1-only or stripped rail answer with
+  `rail_binding_missing`. Documents without the flag keep the older rule.
 - `ValidPayError.details` never carries key material: pieces, fragments and
   signatures are shown as `"[withheld]"`.
 - The entries below are reworded in today's terms; what each release did is

@@ -275,6 +275,7 @@ The API has refused these seals since 2026-07-22, so the SDK refuses them locall
 Fetches the sealed copy and decrypts it locally. Pass the verify URL's `?m=` value as `qrMac`. Verifies the commitment. Handles both payload kinds: JSON payloads (`payloadKind: "json"`) and **document seals** from `sealDocument` / the dashboard (`payloadKind: "document"`, with `document: { contentType, byteSize, declaredByteSize, sha256 }`). Documents sealed before 2026-07-22 (two-share or per-field) still verify. Throws `ValidPayError`:
 
 - `qr_mac_required` / `qr_mac_invalid`: the anti-fake code is missing or not this document's
+- `rail_binding_missing`: the API says this document's rail piece is content-bound, but the rail's answer carries no content binding; treat the document as not genuine
 - `decryption_failed`: wrong key or a changed encrypted copy (GCM tag check)
 - `integrity_failure`: the commitment does not match
 - `intent_revoked`: the document has been revoked
