@@ -29,6 +29,18 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- An API refusal now says what to do: `err.message` ends with the API's own
+  sentence (for example "can only be sealed by a verified account",
+  "Please confirm your email address first", "Sealing is paused because your
+  last payment didn't go through"), and `err.code` / `err.status` /
+  `err.details` are the API's. New codes documented in the README:
+  `verified_account_required`, `email_not_confirmed`, `payment_overdue`,
+  `api_key_expired`, `insufficient_scope`, `commit_in_progress`,
+  `deposit_mismatch`. The README no longer lists `unauthorized` (the kit
+  throws `missing_api_key` / `invalid_api_key`).
+- A 429 carries `err.retryAfter`, the seconds the API asks you to wait.
+- `sealDocument()`: after `deposit_mismatch` the error no longer says the
+  reservation can be retried.
 - README and package description rewritten in ValidPay's approved words
   (End-Cell, "the key is split three ways", tamper-evident; a scan shows what
   was sealed for a person to compare, it does not prove the paper). Every

@@ -399,7 +399,7 @@ const reconstructed = combineKeyShares(a, b);    // === key
 
 ### `ValidPayError`
 
-All SDK errors throw `ValidPayError` with a stable `code`:
+All SDK errors throw `ValidPayError` with a stable `code`. When the API refused the call, `err.status` is the HTTP status, `err.message` ends with the API's own sentence (what to do next), and `err.details` is the response body:
 
 | Code                            | Meaning                                                       |
 | ------------------------------- | ------------------------------------------------------------- |
@@ -416,7 +416,16 @@ All SDK errors throw `ValidPayError` with a stable `code`:
 | `network_error`                 | `fetch` itself rejected (DNS, TCP, abort, etc.).              |
 | `http_error`                    | API returned non-2xx with no machine-readable error.          |
 | `not_found`                     | API returned 404 (e.g. unknown retrieval ID).                 |
-| `unauthorized`                  | API returned 401 (invalid or missing API key).                |
+| `missing_api_key` / `invalid_api_key` | API returned 401: no API key was sent, or it is not a live key. |
+| `api_key_expired`               | API returned 401: the key has ended; create a new key in the developer console. |
+| `insufficient_scope`            | API returned 403: the key lacks the permission named in `details.required_scope`. |
+| `verified_account_required`     | API returned 403: this document type can only be sealed by a verified account (`details.verify_url`). |
+| `email_not_confirmed`           | API returned 403: confirm the account's e-mail address before sealing. |
+| `document_limit_reached`        | API returned 402: the month's document limit is used (`details.upgrade_url`). |
+| `payment_overdue`               | API returned 402: sealing is paused until the last payment goes through; sealed documents still verify. |
+| `rate_limited`                  | API returned 429; `err.retryAfter` is the number of seconds to wait. |
+| `commit_in_progress`            | `sealDocument`: another request is sealing this reservation; wait, then check your documents. |
+| `deposit_mismatch`              | `sealDocument`: this reservation can no longer be committed; start a new seal. |
 | `invalid_response`              | API returned 2xx but response shape was unexpected.           |
 | `invalid_payload`               | Decrypted bytes were not valid JSON.                          |
 | `qr_mac_missing`                | The API sealed the document but sent no anti-fake code; revoke `details.retrievalId` and seal again. |
@@ -512,7 +521,7 @@ All authenticated responses carry three standard headers — read them to pace y
 | `X-RateLimit-Remaining` | Requests left in the current window.                                   |
 | `X-RateLimit-Reset`     | UNIX timestamp (seconds) when the window resets.                       |
 
-On 429 you'll also see `Retry-After` (seconds) — the SDK doesn't auto-retry; honour it from your caller.
+On 429 you'll also see `Retry-After` (seconds); the SDK puts it on the error as `err.retryAfter`. The SDK doesn't auto-retry; honour it from your caller.
 
 ## Blob format
 

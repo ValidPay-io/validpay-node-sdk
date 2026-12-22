@@ -349,16 +349,23 @@ export class ValidPayError extends Error {
   readonly status?: number;
   /** The error body or extra context; key material is always "[withheld]". */
   readonly details?: unknown;
+  /**
+   * On a 429: the seconds the API asks you to wait before the next call (its
+   * `Retry-After` header, else the body's `retry_after_seconds`). The kit
+   * does not retry by itself.
+   */
+  readonly retryAfter?: number;
 
   constructor(
     code: string,
     message: string,
-    options: { status?: number; details?: unknown; cause?: unknown } = {},
+    options: { status?: number; details?: unknown; cause?: unknown; retryAfter?: number } = {},
   ) {
     super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "ValidPayError";
     this.code = code;
     this.status = options.status;
     this.details = withholdKeyMaterial(options.details);
+    if (options.retryAfter !== undefined) this.retryAfter = options.retryAfter;
   }
 }

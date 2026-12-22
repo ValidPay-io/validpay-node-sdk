@@ -286,6 +286,9 @@ const NON_RETRIABLE_COMMIT_ERRORS = new Set([
   "reservation_conflict",
   "already_committed",
   "reservation_expired",
+  // The rail already holds this draft's piece under another key: this
+  // reservation can never be committed; start a new seal.
+  "deposit_mismatch",
 ]);
 
 const clampPct = (v: number): number => Math.min(100, Math.max(0, v));
@@ -347,6 +350,7 @@ function sealError(
     : "";
   return new ValidPayError(base.code, `${base.message}${suffix}`, {
     ...(base.status !== undefined ? { status: base.status } : {}),
+    ...(base.retryAfter !== undefined ? { retryAfter: base.retryAfter } : {}),
     details: {
       reservation_id: intentId,
       qr_mac: qrMac,

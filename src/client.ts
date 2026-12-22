@@ -928,20 +928,55 @@ export class ValidPayClient {
     }
 
     if (!response.ok) {
-      const errBody = (json ?? text) as { error?: string } | string | undefined;
+      const errBody = (json ?? text) as { error?: string; message?: unknown } | string | undefined;
       const code =
         typeof errBody === "object" && errBody && typeof errBody.error === "string"
           ? errBody.error
           : "http_error";
+      // The API's own sentence says what to do (get verified, confirm the
+      // e-mail, update the payment method, wait): it is part of the message,
+      // not only of `details`.
+      const apiMessage =
+        typeof errBody === "object" && errBody && typeof errBody.message === "string"
+          ? errBody.message.trim()
+          : "";
+      const retryAfter =
+        response.status === 429 ? retryAfterSeconds(response.headers, errBody) : undefined;
+      const head = `ValidPay API ${method} ${path} failed: ${response.status}`;
+      const tail = code !== "http_error" ? ` ${code}` : "";
       throw new ValidPayError(
         code,
-        `ValidPay API ${method} ${path} failed: ${response.status}`,
-        { status: response.status, details: errBody },
+        `${head}${tail}${apiMessage ? ` - ${apiMessage}` : ""}` +
+          (retryAfter !== undefined && !apiMessage ? ` - try again in ${retryAfter}s` : ""),
+        {
+          status: response.status,
+          details: errBody,
+          ...(retryAfter !== undefined ? { retryAfter } : {}),
+        },
       );
     }
 
     return json as T;
   }
+}
+
+/**
+ * Seconds to wait from a 429: the `Retry-After` header (seconds or an HTTP
+ * date), else the body's `retry_after_seconds`. undefined when neither is
+ * readable.
+ */
+function retryAfterSeconds(headers: Headers | undefined, body: unknown): number | undefined {
+  const raw = headers?.get?.("retry-after")?.trim();
+  if (raw) {
+    if (/^\d+$/.test(raw)) return Number.parseInt(raw, 10);
+    const at = Date.parse(raw);
+    if (!Number.isNaN(at)) return Math.max(0, Math.ceil((at - Date.now()) / 1000));
+  }
+  if (body && typeof body === "object") {
+    const s = (body as { retry_after_seconds?: unknown }).retry_after_seconds;
+    if (typeof s === "number" && Number.isFinite(s) && s >= 0) return Math.ceil(s);
+  }
+  return undefined;
 }
 
 // === Helpers ===
