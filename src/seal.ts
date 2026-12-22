@@ -151,8 +151,9 @@ export interface SealDocumentParams {
    *      {@link SealDocumentResult.sealMode}). No conversion, no rejection.
    *  Only empty input errors. */
   file: Uint8Array | string;
-  /** Document type, e.g. `"invoice"`, `"check"`, `"lease"`. Some sensitive
-   *  types (M-1) require a verified issuer account. */
+  /** Document type, e.g. `"invoice"`, `"lease"`, `"contract"`. Some types
+   *  (wire instructions, titles, government forms, ...) can only be sealed by
+   *  a verified account: the API refuses them with `verified_account_required`. */
   documentType: string;
   /** Plaintext fields disclosed to verifiers (see {@link SealDocumentFields}). */
   fields?: SealDocumentFields;

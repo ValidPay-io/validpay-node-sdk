@@ -31,6 +31,9 @@ export {
   type RevocationEvent,
   type RawIntentResponse,
   type RawCreateIntentResponse,
+  type ListIntentsParams,
+  type ListIntentsResult,
+  type IntentMetadata,
 } from "./types.js";
 export { QR_MAC_RE } from "./rail.js";
 export {

@@ -47,7 +47,7 @@
   "author": "ValidPay",
   "peerDependencies": {
     "pdf-lib": ">=1.17.0",
-    "pdfjs-dist": ">=4.0.0",
+    "pdfjs-dist": ">=4.2.67",
     "qrcode": ">=1.5.0",
     "sharp": ">=0.33.0"
   },

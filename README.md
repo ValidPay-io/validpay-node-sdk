@@ -463,7 +463,7 @@ try {
 | `NOT_FOUND`              | 404  | Generic — the route exists but the resource doesn't.                      |
 | `INTERNAL_ERROR`         | 500  | Unhandled server error. Retry with backoff; report if it persists.        |
 
-The full list lives in [`ValidPay-API/src/errorCodes.ts`](https://github.com/ValidPay-io/ValidPay-API/blob/main/src/errorCodes.ts).
+A code not in this table is the API's `error` string in upper case (for example `VERIFIED_ACCOUNT_REQUIRED`, `EMAIL_NOT_CONFIRMED`, `PAYMENT_OVERDUE`); see the [API reference](https://validpay.com/docs/api#errors).
 
 ### Webhook verification
 
