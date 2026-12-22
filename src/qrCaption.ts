@@ -5,8 +5,9 @@
  * The same rule as the website's (its src/issuer/qrCaption.ts: the size and
  * {@link placeQrCaption} are the same, line for line), so a document sealed
  * with the kit looks like one sealed on the website: Helvetica, the QR's ink,
- * 8% of the QR's width and never under 6, centred under the QR, its baseline
- * (2 + its size) below it. And, for the places a QR can be put:
+ * 8% of the QR's width and never under 6, centred under the QR (on the width
+ * as drawn), its baseline (2 + its size) below it. And, for the places a QR
+ * can be put:
  *  - the line slides sideways to stay whole on the page when the QR sits
  *    against a side (a small QR's line is wider than the QR);
  *  - when the QR sits so low that no line fits under it, the line goes just

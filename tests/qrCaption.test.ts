@@ -16,6 +16,7 @@ import {
 } from "../src/qrCaption.js";
 import {
   CAPTION,
+  drawnWidth,
   expectOneLine,
   expectedLine,
   helvetica,
@@ -83,7 +84,7 @@ describe("the line's rule (the same as the website's)", () => {
         const s = qrCaptionSize(size);
         const ascent = font.heightAtSize(s, { descender: false });
         const descent = font.heightAtSize(s) - ascent;
-        const width = font.widthOfTextAtSize(CAPTION, s);
+        const width = drawnWidth(font, CAPTION, s);
         for (let i = 0; i <= 20; i++) {
           for (let j = 0; j <= 20; j++) {
             const left = (i / 20) * (w - size);
@@ -147,6 +148,9 @@ describe("embedQr draws the line", () => {
     const spot = await expectOneLine(lines!, { width: W, height: H }, resolveQrRect(placement, W, H));
     expect(spot.where).toBe("under");
     expect(lines).toHaveLength(1); // nothing else is written on the page
+    // Its middle, as the reader measures it, is the QR's middle (0.57pt off with pdf-lib's own measure).
+    const middle = W - 60 - width / 2;
+    expect(lines![0]!.x + lines![0]!.width / 2).toBeCloseTo(middle, 1);
     const blocks = textBlocks(await pageDrawing(out));
     expect(blocks).toHaveLength(1);
     expect(blocks[0]).toContain("/Helvetica-");

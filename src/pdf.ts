@@ -563,7 +563,9 @@ function drawQrCaption(
     { left: rect.x, top: height - rect.y - rect.size, size: rect.size },
     size,
     {
-      width: font.widthOfTextAtSize(QR_CAPTION, size),
+      // Letter by letter, as drawText draws it: the measure of the whole string
+      // takes off kerning that is not drawn, and the line would sit off centre.
+      width: [...QR_CAPTION].reduce((sum, letter) => sum + font.widthOfTextAtSize(letter, size), 0),
       ascent,
       descent: font.heightAtSize(size) - ascent,
     },
