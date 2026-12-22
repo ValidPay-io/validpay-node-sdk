@@ -353,3 +353,50 @@ describe("rail_binding: verifyIntent passes the API's own answer to the rail che
     }
   });
 });
+
+describe("SDK-6 / VP-196: a custody-only rail answer is never reported as the same ok as a content-bound one", () => {
+  async function verifyEndCell(railAnswer: "bound" | "stripped" | "v1") {
+    const { ValidPayClient } = await import("../src/client.js");
+    const { generateKey, encrypt, splitKeyPieces, commitmentHash } = await import("../src/crypto.js");
+    const { privateKey, spkiB64 } = makeKey();
+    const fullKey = generateKey();
+    const [shareA, railPiece, platformPiece] = splitKeyPieces(fullKey, 2);
+    const blob = encrypt(JSON.stringify({ invoice: "INV-1" }), fullKey);
+    const commitment = commitmentHash(blob);
+    const intent = { intent_id: INTENT, encrypted_payload: blob, status: "active", end_cell: true, document_type: "invoice" };
+    const v1 = { holder: "keyhalve", piece: railPiece, sig: sig(privateKey, INTENT, railPiece!), alg: "ed25519" };
+    const bound = { ...v1, sig_v: 2, commitment, commitment_sig: sigV2(privateKey, INTENT, railPiece!, commitment) };
+    // "stripped": the binding fields AND sig_v removed from a bound answer.
+    const body = railAnswer === "bound" ? bound : v1;
+    const fetchImpl = vi.fn(async (url: unknown) => {
+      const u = String(url);
+      if (u.startsWith("https://rail.test")) return resp(body);
+      if (u.endsWith("/fragment")) {
+        return new Response(JSON.stringify({ intent_id: INTENT, end_cell: true, holders: ["platform"], pieces: { platform: platformPiece } }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify(intent), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const client = new ValidPayClient({
+      apiKey: "k",
+      baseUrl: "https://api.example.test",
+      fetch: fetchImpl as unknown as typeof fetch,
+      railBaseUrl: "https://rail.test",
+      railPublicKeySpki: spkiB64,
+    });
+    return client.verifyIntent(INTENT, shareA!, { qrMac: "AbCd12-_" });
+  }
+
+  it("a content-bound answer: railBinding 'content_bound'", async () => {
+    const r = await verifyEndCell("bound");
+    expect(r.payload).toEqual({ invoice: "INV-1" });
+    expect(r.railBinding).toBe("content_bound");
+  });
+
+  it("a stripped (or older, v1-only) answer: railBinding 'custody_only', not the same ok", async () => {
+    for (const kind of ["stripped", "v1"] as const) {
+      const r = await verifyEndCell(kind);
+      expect(r.payload).toEqual({ invoice: "INV-1" });
+      expect(r.railBinding).toBe("custody_only");
+    }
+  });
+});

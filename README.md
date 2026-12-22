@@ -293,6 +293,10 @@ interface VerifyIntentResult<T> {
   validFrom?: string | null;
   validUntil?: string | null;
   timeLockStatus?: "valid" | "not_yet_valid" | "expired" | null;
+  // End-Cell documents: "content_bound" when the rail's signed answer binds its
+  // key piece to this exact encrypted copy; "custody_only" when it carries only
+  // the older custody signature (rail pieces stored before content binding).
+  railBinding?: "content_bound" | "custody_only";
 }
 ```
 

@@ -96,6 +96,40 @@ export async function fetchRailPiece(
    *  verify never hangs on it (launch audit SDK-5). */
   timeoutMs: number = DEFAULT_RAIL_TIMEOUT_MS,
 ): Promise<string> {
+  return (
+    await fetchRailPieceChecked(
+      fetchImpl,
+      railBaseUrl,
+      pinnedSpkiB64,
+      intentId,
+      expectedCommitmentHex,
+      qrMac,
+      requireBinding,
+      timeoutMs,
+    )
+  ).piece;
+}
+
+/** What the rail's signed answer proved: `content_bound` = its second
+ *  signature binds the piece to this exact encrypted copy; `custody_only` =
+ *  only the older custody signature (no content binding in the answer). */
+export type RailBinding = "content_bound" | "custody_only";
+
+/**
+ * {@link fetchRailPiece}, also saying which signature the answer carried, so
+ * a custody-only answer is never reported as the same "ok" as a content-bound
+ * one (launch audit SDK-6, register VP-196).
+ */
+export async function fetchRailPieceChecked(
+  fetchImpl: typeof fetch,
+  railBaseUrl: string,
+  pinnedSpkiB64: string,
+  intentId: string,
+  expectedCommitmentHex?: string,
+  qrMac?: string,
+  requireBinding = false,
+  timeoutMs: number = DEFAULT_RAIL_TIMEOUT_MS,
+): Promise<{ piece: string; binding: RailBinding }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -136,7 +170,7 @@ async function fetchRailPieceWithin(
   qrMac: string | undefined,
   requireBinding: boolean,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<{ piece: string; binding: RailBinding }> {
   const base = railBaseUrl.replace(/\/+$/, "");
   const macQuery = qrMac !== undefined ? `?m=${encodeURIComponent(qrMac)}` : "";
   let res: Response;
@@ -208,8 +242,10 @@ async function fetchRailPieceWithin(
   }
 
   // ── M2 content binding (additive). If the response advertises a binding in ANY
-  //    way, enforce ALL of it — a partially-present binding is malformed, so a
-  //    stripped/garbled binding can never quietly degrade to custody-only. ──
+  //    way, enforce ALL of it — a partially-present binding is malformed. An
+  //    answer with EVERY binding field removed looks like an older v1-only
+  //    piece: it is refused when the API says rail_binding, and otherwise
+  //    reported as "custody_only" (never as the same ok as "content_bound"). ──
   const claimsBinding =
     sigV === 2 || json.commitment !== undefined || json.commitment_sig !== undefined;
   if (requireBinding && (sigV !== 2 || json.commitment === undefined || json.commitment_sig === undefined)) {
@@ -249,5 +285,5 @@ async function fetchRailPieceWithin(
     }
   }
 
-  return json.piece;
+  return { piece: json.piece, binding: claimsBinding ? "content_bound" : "custody_only" };
 }

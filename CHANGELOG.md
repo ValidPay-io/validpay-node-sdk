@@ -39,6 +39,11 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   `deposit_mismatch`. The README no longer lists `unauthorized` (the kit
   throws `missing_api_key` / `invalid_api_key`).
 - A 429 carries `err.retryAfter`, the seconds the API asks you to wait.
+- `verifyIntent()` on an End-Cell document reports `railBinding`:
+  `"content_bound"` or `"custody_only"`, so an answer without the rail's
+  content binding is never the same "ok" as one with it.
+- A verify can no longer hang: the rail call has a 15 s limit and the API
+  call's limit covers the answer body.
 - `sealDocument()`: after `deposit_mismatch` the error no longer says the
   reservation can be retried.
 - README and package description rewritten in ValidPay's approved words

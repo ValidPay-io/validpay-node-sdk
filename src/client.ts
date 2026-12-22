@@ -16,7 +16,8 @@ import {
   decryptFields,
 } from "./crypto.js";
 import {
-  fetchRailPiece,
+  fetchRailPieceChecked,
+  type RailBinding,
   KEYHALVE_RAIL_BASE_URL,
   KEYHALVE_RAIL_PUBLIC_KEY_SPKI_B64,
   QR_MAC_RE,
@@ -505,6 +506,7 @@ export class ValidPayClient {
     // Share B from the fragment endpoint and XOR-combine, so the natural
     // createIntent -> verifyIntent round trip keeps working.
     let decryptionKey = key;
+    let railBinding: RailBinding | undefined;
     if (data.end_cell) {
       // Custody separation: platform share(s) come from the ValidPay API; the rail
       // share comes from the independent KeyHalve rail (signature-verified vs the
@@ -515,9 +517,9 @@ export class ValidPayClient {
       // Anti-fake QR MAC: forward the verify URL's `m` (qrMac) — MAC-gated
       // documents 403 without it, and that verdict must surface as a MAC error,
       // never as "rail down".
-      const [platformPieces, railPiece] = await Promise.all([
+      const [platformPieces, rail] = await Promise.all([
         this.fetchPieces(retrievalId),
-        fetchRailPiece(
+        fetchRailPieceChecked(
           this.fetchImpl,
           this.railBaseUrl,
           this.railPublicKeySpki,
@@ -528,7 +530,8 @@ export class ValidPayClient {
           data.rail_binding === true,
         ),
       ]);
-      decryptionKey = combineKeyPieces(key, [...platformPieces, railPiece]);
+      decryptionKey = combineKeyPieces(key, [...platformPieces, rail.piece]);
+      railBinding = rail.binding;
     } else if (data.split_key) {
       decryptionKey = combineKeyShares(key, await this.fetchFragmentB(retrievalId));
     }
@@ -549,7 +552,8 @@ export class ValidPayClient {
       decryptedBytes,
     );
 
-    return buildVerifyResult<T>(data, payload, integrityVerified, payloadKind, document);
+    const result = buildVerifyResult<T>(data, payload, integrityVerified, payloadKind, document);
+    return railBinding !== undefined ? { ...result, railBinding } : result;
   }
 
   // === Old two-share documents ===

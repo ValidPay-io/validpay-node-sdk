@@ -174,6 +174,16 @@ export interface VerifyIntentResult<T = unknown> {
   /** Set when `issuer` was sealed on behalf of, via a platform (delegation).
    *  Names the vouching platform and its own proven level. */
   delegatedBy?: { platform: string; platformLevel: "domain" | "business" } | null;
+  /**
+   * End-Cell documents: what the KeyHalve rail's signed answer proved.
+   * `"content_bound"`: its second signature binds the key piece to this exact
+   * encrypted copy. `"custody_only"`: only the older custody signature (a
+   * document whose rail piece was stored before content binding, or an answer
+   * with the binding fields removed). When the API marks a document
+   * `rail_binding: true`, a custody-only answer is refused
+   * (`rail_binding_missing`) instead.
+   */
+  railBinding?: "content_bound" | "custody_only";
 }
 
 export interface RevocationResult {
