@@ -41,6 +41,17 @@
  * LINE (rule lines are real obstacles) and still blocks candidates whose
  * expanded rect strictly crosses it. Boxes with non-finite fields are
  * ignored.
+ *
+ * THE LINE'S STRIP (website copy, Dec 22; Command's row "caption strip clear"
+ * after VP-149: the copies in the kits do not have it yet). Every QR the
+ * website stamps carries one line, "verify.keyhalve.com", 2 pt under it
+ * (qrCaption.ts). With `captionStrip: true` a candidate is FREE only if,
+ * besides the test above, the strip that line needs is clear of every
+ * obstacle: under the QR (its gap, its size and its descent: 9.24 pt under a
+ * one-inch QR) or, when that strip has ink, above it (the line then goes
+ * above: `captionWhere: "over"`). `captionSideByInk` is the same test for a
+ * QR whose spot is already fixed (a corner): the stampers use it. Without
+ * the option every result is exactly as before.
  */
 
 /** An axis-aligned obstacle, top-left-origin points. */
@@ -81,6 +92,9 @@ export interface SmartPlaceOptions {
   clearancePt?: number;
   /** Smallest width the shrink ladder may reach, pt. Default 54 (0.75 in). */
   minWidthPt?: number;
+  /** Also keep the strip the QR's line needs clear (under the QR, else above
+   *  it); see the module doc. Default false (exactly the old behaviour). */
+  captionStrip?: boolean;
 }
 
 export interface SmartPlaceResult {
@@ -97,6 +111,10 @@ export interface SmartPlaceResult {
   /** True when NO candidate was free and the preferred corner at
    *  minWidthPt was forced — the page is crowded; a human should review. */
   fallback: boolean;
+  /** With `captionStrip`: where the line goes so it touches no ink ("over"
+   *  when the strip under the QR has ink); null when neither strip is clear
+   *  (only on a fallback: the caption rule then decides by room alone). */
+  captionWhere?: "under" | "over" | null;
 }
 
 /** The contract's default options — exported so consumers can display them. */
@@ -106,6 +124,7 @@ export const SMART_PLACE_DEFAULTS: Required<SmartPlaceOptions> = {
   marginPt: 18,
   clearancePt: 8,
   minWidthPt: 54,
+  captionStrip: false,
 };
 
 /** Fixed canonical corner order the candidate ladder walks (after the
@@ -143,6 +162,63 @@ function strictlyOverlaps(
     ay < b.y + b.height &&
     ay + ah > b.y
   );
+}
+
+/** The line's measures, as the caption rule draws it (qrCaption.ts): size 8%
+ *  of the QR and never under 6 pt; Helvetica as pdf-lib draws it, unkerned:
+ *  "verify.keyhalve.com" is 8.78 em wide, rises 0.718 em, falls 0.207 em;
+ *  2 pt between the QR and the line and from a page edge. */
+const CAPTION_GAP_PT = 2;
+const CAPTION_WIDTH_EM = 8.78;
+const CAPTION_ASCENT_EM = 0.718;
+const CAPTION_DESCENT_EM = 0.207;
+
+function captionSizePt(qrSizePt: number): number {
+  return Math.max(6, Math.round(qrSizePt * 0.08 * 10) / 10);
+}
+
+/** The strips the QR's line would take under and above a QR at (x, y), side
+ *  w (top-left origin): the line's own width centred on the QR, at least the
+ *  QR's width; under, the gap, the size and the descent; above, the gap and
+ *  the letters' full height. */
+export function captionStrips(
+  x: number,
+  y: number,
+  w: number,
+): { under: Box; over: Box } {
+  const size = captionSizePt(w);
+  const lineW = CAPTION_WIDTH_EM * size;
+  const left = Math.min(x, x + (w - lineW) / 2);
+  const width = Math.max(w, lineW);
+  return {
+    under: { x: left, y: y + w, width, height: CAPTION_GAP_PT + size + CAPTION_DESCENT_EM * size },
+    over: {
+      x: left,
+      y: y - CAPTION_GAP_PT - (CAPTION_ASCENT_EM + CAPTION_DESCENT_EM) * size,
+      width,
+      height: CAPTION_GAP_PT + (CAPTION_ASCENT_EM + CAPTION_DESCENT_EM) * size,
+    },
+  };
+}
+
+/**
+ * For a QR whose spot is fixed (top-left origin, side w): "under" when the
+ * strip under it is clear of every obstacle and on the page, else "over"
+ * when the strip above it is, else null (both have ink: the caption rule
+ * decides by room alone).
+ */
+export function captionSideByInk(
+  obstacles: Box[],
+  pageWidthPt: number,
+  pageHeightPt: number,
+  qr: { x: number; y: number; width: number },
+): "under" | "over" | null {
+  const { under, over } = captionStrips(qr.x, qr.y, qr.width);
+  const clear = (s: Box) =>
+    !obstacles.some((b) => isFiniteBox(b) && strictlyOverlaps(s.x, s.y, s.width, s.height, b));
+  if (under.y + under.height <= pageHeightPt - CAPTION_GAP_PT && clear(under)) return "under";
+  if (over.y >= CAPTION_GAP_PT && clear(over)) return "over";
+  return null;
 }
 
 /** Top-left corner of the candidate rect for a position at a given width. */
@@ -216,6 +292,7 @@ export function chooseClearRect(
   }
 
   const solid = obstacles.filter(isFiniteBox);
+  const captionStrip = opts?.captionStrip === true;
 
   // Contractual width ladder: requested width, then three equal steps down
   // to minWidthPt (skipped when the minimum isn't below the request).
@@ -252,7 +329,9 @@ export function chooseClearRect(
           break;
         }
       }
-      if (free) {
+      // The line's strip (website copy): clear under the QR, or above it.
+      const captionWhere = captionStrip && free ? captionSideByInk(solid, pageWidthPt, pageHeightPt, { x, y, width: w }) : null;
+      if (free && (!captionStrip || captionWhere !== null)) {
         return {
           x,
           y,
@@ -260,6 +339,7 @@ export function chooseClearRect(
           anchorTried: at,
           shrunk: w < qrWidthPt,
           fallback: false,
+          ...(captionStrip ? { captionWhere } : {}),
         };
       }
     }
@@ -274,12 +354,15 @@ export function chooseClearRect(
     pageHeightPt,
     marginPt,
   );
+  const fx = Math.min(Math.max(0, forced.x), Math.max(0, pageWidthPt - effMin));
+  const fy = Math.min(Math.max(0, forced.y), Math.max(0, pageHeightPt - effMin));
   return {
-    x: Math.min(Math.max(0, forced.x), Math.max(0, pageWidthPt - effMin)),
-    y: Math.min(Math.max(0, forced.y), Math.max(0, pageHeightPt - effMin)),
+    x: fx,
+    y: fy,
     widthPt: effMin,
     anchorTried: preferredAnchor,
     shrunk: effMin < qrWidthPt,
     fallback: true,
+    ...(captionStrip ? { captionWhere: captionSideByInk(solid, pageWidthPt, pageHeightPt, { x: fx, y: fy, width: effMin }) } : {}),
   };
 }

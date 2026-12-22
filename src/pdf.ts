@@ -264,6 +264,11 @@ export interface EmbedQrOptions {
   /** Display-only page tag (`&p=`) for all-pages seals — the 1-based page
    *  THIS QR is stamped on. See {@link VerifyUrlOptions.page}. */
   pageTag?: number;
+  /** Where the line under the QR goes when the kit chose the QR's spot
+   *  ("auto", or the default corner) and the page's ink fills the strip
+   *  under it: "over" puts it above the QR when it fits there. Default
+   *  "under" (the caption rule as before; a caller's own placement). */
+  captionSide?: "under" | "over";
   /** QR rendering tweaks. */
   qr?: QrRenderOptions;
 }
@@ -355,7 +360,7 @@ export async function embedQr(
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
   drawQrVector(page, pdfLib.rgb, rect, built, q);
   const font = await doc.embedFont(pdfLib.StandardFonts.Helvetica);
-  drawQrCaption(page, pdfLib.rgb, font, rect, q);
+  drawQrCaption(page, pdfLib.rgb, font, rect, q, opts.captionSide ?? "under");
   return doc.save();
 }
 
@@ -554,6 +559,7 @@ function drawQrCaption(
   font: PdfLibFont,
   rect: ResolvedQrRect,
   q: QrRenderOptions,
+  prefer: "under" | "over" = "under",
 ): void {
   const { width, height } = page.getSize();
   const size = qrCaptionSize(rect.size);
@@ -569,6 +575,7 @@ function drawQrCaption(
       ascent,
       descent: font.heightAtSize(size) - ascent,
     },
+    prefer,
   );
   if (!spot) return;
   page.drawText(QR_CAPTION, {

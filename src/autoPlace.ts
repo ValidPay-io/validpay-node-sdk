@@ -246,7 +246,9 @@ export async function computeAutoPlacements(
 ): Promise<AutoPlacementDecision[]> {
   const geoms = await extractAutoObstacles(pdf, pages);
   return geoms.map((g) => ({
-    ...chooseClearRect(g.obstacles, g.pageWidthPt, g.pageHeightPt, opts),
+    // The line's strip is kept clear too (smartPlace.ts captionStrip): the
+    // decision's captionWhere says where the line goes.
+    ...chooseClearRect(g.obstacles, g.pageWidthPt, g.pageHeightPt, { ...opts, captionStrip: true }),
     page: g.page,
     obstacleCount: g.obstacles.length,
   }));
@@ -378,6 +380,7 @@ export function chooseGrowToFit(
       minWidthPt: w,
       marginPt,
       clearancePt,
+      captionStrip: true,
     });
     if (r.fallback) return null;
     if (preferredOnly && r.anchorTried !== preferredAnchor) return null;
@@ -417,6 +420,7 @@ export function chooseGrowToFit(
     minWidthPt,
     marginPt,
     clearancePt,
+    captionStrip: true,
   });
   return { ...forced, shrunk: forced.widthPt < opts.logoTargetPt, logoFit: false };
 }

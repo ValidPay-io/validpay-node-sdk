@@ -67,6 +67,7 @@ import {
   type QrPlacement,
 } from "./pdf.js";
 import { decideBrandedQr, PT_PER_MM } from "./brandedQr.js";
+import { captionSideByInk } from "./smartPlace.js";
 import {
   isStampable,
   normalizeToPdf,
@@ -650,6 +651,11 @@ export async function sealDocumentWithHttp(
   //     needed, so it is decided up-front here, exactly as before. ──────────
   let autoDecisions: AutoPlacementDecision[] | undefined;
   const placementFor = new Map<number, QrPlacement>();
+  // Where each page's line goes when the KIT chose the QR's spot ("auto", or
+  // the default corner): above the QR when the page's ink fills the strip the
+  // line needs under it (smartPlace.ts; Command's row "caption strip clear",
+  // Dec 22). A caller's own placement keeps the caption rule as before.
+  const captionSideFor = new Map<number, "under" | "over">();
   // Grow-to-fit knobs hoisted so the deferred (post-reserve) sizing can see them.
   const growMode = autoPlacement !== null && autoPlacement.qrWidthPt === undefined;
   const preferredAnchor = autoPlacement?.preferredAnchor;
@@ -674,6 +680,7 @@ export async function sealDocumentWithHttp(
       if (autoPlacement.minWidthPt !== undefined) autoOpts.minWidthPt = autoPlacement.minWidthPt;
       autoDecisions = await computeAutoPlacements(bytes, targetPages, autoOpts);
       for (const d of autoDecisions) {
+        if (d.captionWhere) captionSideFor.set(d.page, d.captionWhere);
         placementFor.set(d.page, {
           page: d.page,
           anchor: "top-left",
@@ -687,6 +694,21 @@ export async function sealDocumentWithHttp(
   } else {
     for (const page of targetPages) {
       placementFor.set(page, { ...(manualPlacement as QrPlacement), page });
+    }
+    // The default corner is the kit's choice: read each page's ink (best
+    // effort: without the optional pdfjs-dist peer, or on a page it cannot
+    // read, the caption rule decides as before).
+    if (params.placement === undefined) {
+      const geoms = await extractAutoObstacles(bytes, targetPages).catch(() => [] as PageObstacles[]);
+      for (const g of geoms) {
+        const rect = resolveQrRect(placementFor.get(g.page)!, g.pageWidthPt, g.pageHeightPt);
+        const side = captionSideByInk(g.obstacles, g.pageWidthPt, g.pageHeightPt, {
+          x: rect.x,
+          y: g.pageHeightPt - rect.y - rect.size,
+          width: rect.size,
+        });
+        if (side) captionSideFor.set(g.page, side);
+      }
     }
   }
 
@@ -754,6 +776,7 @@ export async function sealDocumentWithHttp(
         // Authoritative branded verdict: the shared contract on this page's
         // exact URL + chosen size (byte-for-byte what embedQr will draw).
         const brand = decideBrandedQr(pageUrl, grown.widthPt / PT_PER_MM);
+        if (grown.captionWhere) captionSideFor.set(g.page, grown.captionWhere);
         autoDecisions.push({
           ...grown,
           page: g.page,
@@ -786,6 +809,7 @@ export async function sealDocumentWithHttp(
         tenant,
         qrMac,
         ...(pageTagged ? { pageTag: page } : {}),
+        ...(captionSideFor.has(page) ? { captionSide: captionSideFor.get(page)! } : {}),
       });
     }
 

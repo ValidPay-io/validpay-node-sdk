@@ -53,6 +53,7 @@ export function placeQrCaption(
   qr: { left: number; top: number; size: number },
   fontSize: number,
   m: CaptionMeasure,
+  prefer: "under" | "over" = "under",
 ): CaptionSpot | null {
   if (m.width > page.width - 2 * QR_CAPTION_GAP) return null;
   const centred = qr.left + (qr.size - m.width) / 2;
@@ -61,12 +62,14 @@ export function placeQrCaption(
     page.width - QR_CAPTION_GAP - m.width,
   );
   const under = qr.top + qr.size + QR_CAPTION_GAP + fontSize;
-  if (under + m.descent <= page.height - QR_CAPTION_GAP) {
-    return { x, baseline: under, where: "under" };
-  }
+  const fitsUnder = under + m.descent <= page.height - QR_CAPTION_GAP;
   const over = qr.top - QR_CAPTION_GAP - m.descent;
-  if (over - m.ascent >= QR_CAPTION_GAP) {
-    return { x, baseline: over, where: "over" };
-  }
+  const fitsOver = over - m.ascent >= QR_CAPTION_GAP;
+  // Where the kit chose the QR's spot ("auto", or the default corner) and the
+  // page's ink fills the strip under it, the line goes above the QR when it
+  // fits there (smartPlace.ts captionSideByInk). Default "under": as before.
+  if (prefer === "over" && fitsOver) return { x, baseline: over, where: "over" };
+  if (fitsUnder) return { x, baseline: under, where: "under" };
+  if (fitsOver) return { x, baseline: over, where: "over" };
   return null;
 }

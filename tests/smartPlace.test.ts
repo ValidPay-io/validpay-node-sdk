@@ -214,6 +214,8 @@ describe("chooseClearRect — contract behavior", () => {
       marginPt: 18,
       clearancePt: 8,
       minWidthPt: 54,
+      // Dec 22 ("caption strip clear"): the line's strip is off unless asked for.
+      captionStrip: false,
     });
   });
 });
