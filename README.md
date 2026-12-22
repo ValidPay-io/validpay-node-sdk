@@ -145,7 +145,7 @@ document's total page count as `metadata.page_count`.
 
 ### Building a verification URL
 
-The `retrievalId` is public; the `key` is secret, and `qrMac` is the document's anti-fake code. `key` and `qrMac` are returned only when you seal. `buildVerifyUrl` puts all three in one link: the code as `?m=` (the rail refuses a wrong one), the key in the URL fragment (the `#` part — fragments are never sent to a server, even by curl):
+The `retrievalId` is public; the `key` is secret, and `qrMac` is the document's anti-fake code. `key` and `qrMac` are returned only when you seal. `buildVerifyUrl` puts all three in one link: the code as `m=` (the rail refuses a wrong one), the key in the URL fragment (the `#` part — fragments are never sent to a server, even by curl):
 
 ```ts
 import { buildVerifyUrl } from "@validpay/node-sdk";
@@ -156,7 +156,7 @@ const verifyUrl = buildVerifyUrl(retrievalId, key, { qrMac });
 // The /verify page reads the fragment client-side and decrypts locally.
 ```
 
-`buildVerifyUrl` writes the key as base64url, because phone QR scanners and browser share-sheets mangle `+`, `/` and `=` in URL fragments. Build the link with it rather than by hand: a link without `?m=` cannot carry the anti-fake code.
+`buildVerifyUrl` writes the key as base64url, because phone QR scanners and browser share-sheets mangle `+`, `/` and `=` in URL fragments. Build the link with it rather than by hand: a link without `m=` cannot carry the anti-fake code.
 
 ### Placing the QR on a document (`embedQr`)
 
@@ -239,7 +239,7 @@ const rect = resolveQrRect(placement, pageWidthPt, pageHeightPt); // → { x, y,
 ## How it works
 
 1. `createIntent` (or `sealDocument` / `createFileIntent` for files) generates a fresh 256-bit key, encrypts your payload locally with AES-256-GCM, computes a SHA-256 commitment over the encrypted copy, and splits the key three ways: the QR's piece (returned to you as `key`), one piece for the platform and one for the independent **KeyHalve rail**. Only the encrypted copy, the commitment and the two server pieces leave your process, never the full key.
-2. The rail issues the document's one-time anti-fake code (`qrMac`). The verify URL carries it as `?m=`, the key piece in the `#key=` fragment (which browsers never send to a server).
+2. The rail issues the document's one-time anti-fake code (`qrMac`). The verify URL carries it as `m=`, the key piece in the `#key=` fragment (which browsers never send to a server).
 3. The verifier calls `verifyIntent`, which fetches the platform piece and the rail piece (the rail's Ed25519 signature is checked against a key pinned in the SDK, and its content binding against the encrypted copy received), rebuilds the key in memory, decrypts locally and re-checks the commitment. Any change to the stored copy is detected.
 
 ## API reference
@@ -275,7 +275,7 @@ The API has refused these seals since 2026-07-22, so the SDK refuses them locall
 
 #### `client.verifyIntent<T>(retrievalId, key, { qrMac? }) → VerifyIntentResult<T>`
 
-Fetches the sealed copy and decrypts it locally. Pass the verify URL's `?m=` value as `qrMac`. Verifies the commitment. Handles both payload kinds: JSON payloads (`payloadKind: "json"`) and **document seals** from `sealDocument` / the dashboard (`payloadKind: "document"`, with `document: { contentType, byteSize, declaredByteSize, sha256 }`). Documents sealed before 2026-07-22 (two-share or per-field) still verify. Throws `ValidPayError`:
+Fetches the sealed copy and decrypts it locally. Pass the verify URL's `m=` value as `qrMac`. Verifies the commitment. Handles both payload kinds: JSON payloads (`payloadKind: "json"`) and **document seals** from `sealDocument` / the dashboard (`payloadKind: "document"`, with `document: { contentType, byteSize, declaredByteSize, sha256 }`). Documents sealed before 2026-07-22 (two-share or per-field) still verify. Throws `ValidPayError`:
 
 - `qr_mac_required` / `qr_mac_invalid`: the anti-fake code is missing or not this document's
 - `rail_binding_missing`: the API says this document's rail piece is content-bound, but the rail's answer carries no content binding; treat the document as not genuine

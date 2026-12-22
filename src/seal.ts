@@ -216,7 +216,7 @@ export interface SealDocumentResult {
   originalContentType?: string;
   /** The intent id (`vp_…`). */
   intentId: string;
-  /** The pre-issued anti-fake QR MAC riding the verify URL as `?m=`. */
+  /** The pre-issued anti-fake QR MAC riding the verify URL as `m=`. */
   qrMac: string;
   /** The full verify URL the stamped QR encodes — CONTAINS THE DECRYPTION
    *  KEY (ShareA) in its `#key=` fragment. Treat like the document itself. */

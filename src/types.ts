@@ -106,7 +106,7 @@ export interface CreateIntentResult {
    * Anti-fake QR MAC minted by the rail at seal time (End-Cell seals under
    * QR-MAC enforcement). ONE-TIME: it is returned only on this creation
    * response — it is never served by any public endpoint afterwards. It MUST
-   * ride the verify URL as `?m=` (pass it to `buildVerifyUrl`'s `qrMac`
+   * ride the verify URL as `m=` (pass it to `buildVerifyUrl`'s `qrMac`
    * option): the rail gates the document's share behind it, so a QR built
    * without it scans RED. Absent for legacy / non-End-Cell seals.
    */
@@ -116,7 +116,7 @@ export interface CreateIntentResult {
 /** Options for {@link ValidPayClient.verifyIntent}. */
 export interface VerifyIntentOptions {
   /**
-   * Anti-fake QR MAC — the `?m=` query value from the document's verify URL
+   * Anti-fake QR MAC — the `m=` query value from the document's verify URL
    * (shape `/^[A-Za-z0-9_-]{8,16}$/`). Documents sealed since QR-MAC
    * enforcement REQUIRE it: the KeyHalve rail releases their End-Cell share
    * only for the exact QR/URL that was issued. Callers that parse a verify

@@ -18,7 +18,7 @@ export const KEYHALVE_RAIL_PUBLIC_KEY_SPKI_B64 =
 
 const HOLDER = "keyhalve";
 
-/** Shape of the anti-fake QR MAC (`?m=` on the verify URL / `qrMac` option). */
+/** Shape of the anti-fake QR MAC (`m=` on the verify URL / `qrMac` option). */
 export const QR_MAC_RE = /^[A-Za-z0-9_-]{8,16}$/;
 
 /** v1 canonical payload — custody only. The rail's `sig` field is ALWAYS over this,
@@ -204,7 +204,7 @@ async function fetchRailPieceWithin(
     if (errCode === "mac_required") {
       throw new ValidPayError(
         "qr_mac_required",
-        "This document requires its anti-fake code (`m`) from its QR/URL — pass the full verify URL's `?m=` value (qrMac) to verify it.",
+        "This document requires its anti-fake code (`m`) from its QR/URL — pass the full verify URL's `m=` value (qrMac) to verify it.",
       );
     }
     throw new ValidPayError("rail_error", `Rail returned 403${errCode ? ` (${errCode})` : ""}`);

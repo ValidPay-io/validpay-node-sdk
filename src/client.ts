@@ -259,7 +259,7 @@ export class ValidPayClient {
       });
     }
     // The rail-minted anti-fake QR MAC is ONE-TIME (seal moment only) — it must
-    // reach the caller so the verify URL/QR carries ?m= (see buildVerifyUrl).
+    // reach the caller so the verify URL/QR carries m= (see buildVerifyUrl).
     return {
       retrievalId: data.retrieval_id,
       key: shareA,
@@ -444,7 +444,7 @@ export class ValidPayClient {
 
   /**
    * Verify a sealed document. For End-Cell intents whose verify URL carries the
-   * anti-fake QR MAC (`?m=`, mandatory for documents sealed since QR-MAC
+   * anti-fake QR MAC (`m=`, mandatory for documents sealed since QR-MAC
    * enforcement), pass it as `options.qrMac` — it is forwarded to the KeyHalve
    * rail, which releases the rail share only for the exact QR that was issued.
    */
@@ -463,7 +463,7 @@ export class ValidPayClient {
     if (qrMac !== undefined && !QR_MAC_RE.test(qrMac)) {
       throw new ValidPayError(
         "invalid_argument",
-        "qrMac must be the `?m=` value from the verify URL (8–16 chars of [A-Za-z0-9_-])",
+        "qrMac must be the `m=` value from the verify URL (8–16 chars of [A-Za-z0-9_-])",
       );
     }
 
@@ -1022,7 +1022,7 @@ function aadFor(data: RawIntentResponse): string | undefined {
 
 /**
  * Second reader on the kits: an End-Cell 201 without the anti-fake code would
- * give a verify URL with no `?m=`, which stops opening once the rail requires
+ * give a verify URL with no `m=`, which stops opening once the rail requires
  * the code. Fail loudly instead of returning that result.
  */
 function requireQrMac(retrievalId: string, qrMac: unknown): string {

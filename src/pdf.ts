@@ -86,7 +86,7 @@ export interface VerifyUrlOptions {
   tenant?: string;
   /**
    * Anti-fake QR MAC from the CREATION response (`CreateIntentResult.qrMac`) —
-   * emitted as `?m=`, before the `#key=` fragment. MANDATORY for End-Cell seals
+   * emitted as `m=`, before the `#key=` fragment. MANDATORY for End-Cell seals
    * minted under QR-MAC enforcement: the rail gates the document's share behind
    * it, so a QR built without it scans RED. Shape `/^[A-Za-z0-9_-]{8,16}$/`.
    */

@@ -49,7 +49,7 @@ export interface CertificateInfo {
   disclosedFields?: CertificateField[];
   /** Tenant slug for the QR's `?t=`. */
   tenant?: string;
-  /** Anti-fake QR MAC for the QR's `?m=`. */
+  /** Anti-fake QR MAC for the QR's `m=`. */
   qrMac?: string;
   /** Verify-page origin the QR is built against. */
   baseUrl?: string;
