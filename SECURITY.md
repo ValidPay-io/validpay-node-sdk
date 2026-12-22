@@ -4,7 +4,7 @@
 
 If you find a security weakness in `@validpay/node-sdk`, e-mail **security@validpay.com**
 (the same address as `https://api.validpay.com/.well-known/security.txt`).
-Please do not open a public issue for it.
+Please do not open a public issue for it. We respond within 48h.
 
 It helps to include:
 
