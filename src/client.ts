@@ -29,6 +29,7 @@ import {
 } from "./seal.js";
 import {
   ValidPayError,
+  IntentExpiredError,
   type ValidPayClientOptions,
   type CreateIntentParams,
   type EndCellIntentParams,
@@ -98,6 +99,24 @@ function emitSplitKeyDeprecation(): void {
   } else {
     console.warn(message);
   }
+}
+
+/** The public fragment endpoint said no (`error` set): the error to raise.
+ *  intent_expired becomes IntentExpiredError, with the API's own sentence and
+ *  end date; every other refusal is unchanged. */
+function fragmentRefusal(frag: RawFragmentResponse): ValidPayError {
+  if (frag.error === "intent_expired") {
+    const message =
+      typeof frag.message === "string" && frag.message.length > 0
+        ? frag.message
+        : `Fragment retrieval failed: ${frag.error}`;
+    return new IntentExpiredError(message, {
+      details: frag,
+      expiredAt: typeof frag.expired_at === "string" ? frag.expired_at : null,
+    });
+  }
+  const code = frag.error ?? "fragment_refused";
+  return new ValidPayError(code, `Fragment retrieval failed: ${code}`, { details: frag });
 }
 
 export class ValidPayClient {
@@ -581,9 +600,7 @@ export class ValidPayClient {
       { auth: false },
     );
     if (frag?.error) {
-      throw new ValidPayError(frag.error, `Fragment retrieval failed: ${frag.error}`, {
-        details: frag,
-      });
+      throw fragmentRefusal(frag);
     }
     if (!frag?.fragment_b) {
       throw new ValidPayError("missing_fragment", "Server did not return key fragment", {
@@ -602,9 +619,7 @@ export class ValidPayClient {
       { auth: false },
     );
     if (frag?.error) {
-      throw new ValidPayError(frag.error, `Fragment retrieval failed: ${frag.error}`, {
-        details: frag,
-      });
+      throw fragmentRefusal(frag);
     }
     if (!frag?.pieces || Object.keys(frag.pieces).length === 0) {
       throw new ValidPayError("missing_fragment", "Server did not return End-Cell pieces", {
@@ -723,9 +738,7 @@ export class ValidPayClient {
         { auth: false },
       );
       if (frag?.error) {
-        throw new ValidPayError(frag.error, `Fragment retrieval failed: ${frag.error}`, {
-          details: frag,
-        });
+        throw fragmentRefusal(frag);
       }
       if (!frag?.fragment_b) {
         throw new ValidPayError("missing_fragment", "Server did not return key fragment", {

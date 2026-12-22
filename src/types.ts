@@ -315,6 +315,10 @@ export interface RawFragmentResponse {
   holders?: string[];
   pieces?: Record<string, string>;
   error?: string;
+  /** With `error: "intent_expired"` (the API's EXPIRED_KEY_REFUSAL_ENABLED on):
+   *  the document's end date, and the API's sentence for the person scanning. */
+  expired_at?: string;
+  message?: string;
 }
 
 export interface RawRevocationHistoryResponse {
@@ -377,5 +381,23 @@ export class ValidPayError extends Error {
     this.status = options.status;
     this.details = withholdKeyMaterial(options.details);
     if (options.retryAfter !== undefined) this.retryAfter = options.retryAfter;
+  }
+}
+
+/**
+ * The document is past its end date and the API no longer hands out its key
+ * piece (the API's EXPIRED_KEY_REFUSAL_ENABLED, off by default; while it is
+ * off an expired document still opens, with `timeLockStatus: "expired"`).
+ * Still a ValidPayError with `code: "intent_expired"`; `message` is the API's
+ * own sentence ("This document expired on <date>. Ask the issuer for a
+ * current one.") and `expiredAt` the end date (ISO 8601) when the API gives it.
+ */
+export class IntentExpiredError extends ValidPayError {
+  readonly expiredAt: string | null;
+
+  constructor(message: string, options: { details?: unknown; expiredAt?: string | null } = {}) {
+    super("intent_expired", message, { details: options.details });
+    this.name = "IntentExpiredError";
+    this.expiredAt = options.expiredAt ?? null;
   }
 }

@@ -16,6 +16,7 @@ export {
 } from "./crypto.js";
 export {
   ValidPayError,
+  IntentExpiredError,
   type ValidPayClientOptions,
   type CreateIntentParams,
   type EndCellIntentParams,
