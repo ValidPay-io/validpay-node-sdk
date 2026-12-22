@@ -91,6 +91,9 @@ export interface VerifyUrlOptions {
    * it, so a QR built without it scans RED. Shape `/^[A-Za-z0-9_-]{8,16}$/`.
    */
   qrMac?: string;
+  // W8 (Dec 22), off by default (today's behaviour): `requireQrMac: true`
+  // refuses a link without `qrMac` (qr_mac_required) instead of building it.
+  requireQrMac?: boolean;
   /**
    * 1-based page number the QR is stamped on — emitted as `p=`, after `t`
    * and `m`. A DISPLAY-ONLY orientation tag for multi-page all-pages seals
@@ -139,6 +142,12 @@ export function buildVerifyUrl(
   if (opts.qrMac !== undefined && !QR_MAC_RE.test(opts.qrMac)) {
     throw new ValidPayError(
       "invalid_argument",
+      "qrMac must be the creation response's qr_mac (8–16 chars of [A-Za-z0-9_-])",
+    );
+  }
+  if (opts.requireQrMac === true && opts.qrMac === undefined) {
+    throw new ValidPayError(
+      "qr_mac_required",
       "qrMac must be the creation response's qr_mac (8–16 chars of [A-Za-z0-9_-])",
     );
   }
@@ -261,6 +270,8 @@ export interface EmbedQrOptions {
   /** Anti-fake QR MAC from `createEndCellIntent` (`CreateIntentResult.qrMac`) —
    *  REQUIRED for MAC-gated seals or the stamped QR scans RED. */
   qrMac?: string;
+  // W8: off by default; see VerifyUrlOptions.requireQrMac.
+  requireQrMac?: boolean;
   /** Display-only page tag (`&p=`) for all-pages seals — the 1-based page
    *  THIS QR is stamped on. See {@link VerifyUrlOptions.page}. */
   pageTag?: number;
@@ -317,6 +328,7 @@ export async function embedQr(
     ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}),
     ...(opts.tenant !== undefined ? { tenant: opts.tenant } : {}),
     ...(opts.qrMac !== undefined ? { qrMac: opts.qrMac } : {}),
+    ...(opts.requireQrMac !== undefined ? { requireQrMac: opts.requireQrMac } : {}),
     ...(opts.pageTag !== undefined ? { page: opts.pageTag } : {}),
   });
   const q = opts.qr ?? {};
