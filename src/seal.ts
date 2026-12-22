@@ -74,7 +74,7 @@ import {
   SUPPORTED_TYPES_LABEL,
 } from "./imageInput.js";
 import { buildCertificatePdf, type CertificateField } from "./certificate.js";
-import { ValidPayError } from "./types.js";
+import { ValidPayError, type OnBehalfOf } from "./types.js";
 
 /** Verify-page origin the QR URL is built against when none is given —
  *  KeyHalve's neutral converged verify surface (same default as
@@ -196,6 +196,8 @@ export interface SealDocumentParams {
   /** Issuing organization display name, printed on the SIDECAR certificate
    *  ("Issued by …") for non-stampable files. Ignored for PDFs/images. */
   issuerName?: string;
+  /** Seal on behalf of one of your businesses (platform delegation). */
+  onBehalfOf?: OnBehalfOf;
 }
 
 export interface SealDocumentResult {
@@ -503,6 +505,8 @@ async function sealSidecarWithHttp(
     if (notes !== undefined) body["notes"] = notes;
     body["metadata"] = metadata;
     if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
+    // R1: platform vouching, as createIntent / createFileIntent send it.
+    if (params.onBehalfOf !== undefined) body["on_behalf_of"] = params.onBehalfOf;
 
     const data = await commitWithRetry(http, body, intentId, reserve.verification_url);
 
@@ -824,6 +828,8 @@ export async function sealDocumentWithHttp(
     if (notes !== undefined) body["notes"] = notes;
     if (Object.keys(metadata).length > 0) body["metadata"] = metadata;
     if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
+    // R1: platform vouching, as createIntent / createFileIntent send it.
+    if (params.onBehalfOf !== undefined) body["on_behalf_of"] = params.onBehalfOf;
 
     // ── 8. Commit — one automatic retry on network-shaped failures only ──
     const data = await commitWithRetry(http, body, intentId, reserve.verification_url);
