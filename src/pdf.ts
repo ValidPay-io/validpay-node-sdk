@@ -30,6 +30,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
+import { QR_CAPTION, placeQrCaption, qrCaptionSize } from "./qrCaption.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
 
@@ -280,6 +281,10 @@ let smallQrWarned = false;
  * the payload and the printed size alone: large enough placements get EC-H +
  * mark, small ones stay plain EC-M exactly like before. No flags.
  *
+ * Under the QR goes one line, `verify.keyhalve.com`, in the QR's ink (above
+ * it when the QR sits too low on the page; left out when the page has room
+ * for neither). The QR and its spot are unchanged by it. See qrCaption.ts.
+ *
  * Requires the optional peer deps `pdf-lib` and `qrcode` (`npm i pdf-lib
  * qrcode`); it throws a `missing_dependency` ValidPayError if either is
  * absent. Works in Node and the browser (both libs are isomorphic).
@@ -349,6 +354,8 @@ export async function embedQr(
   // this stays pixel-consistent with the console/website/checkbooks renderers.
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
   drawQrVector(page, pdfLib.rgb, rect, built, q);
+  const font = await doc.embedFont(pdfLib.StandardFonts.Helvetica);
+  drawQrCaption(page, pdfLib.rgb, font, rect, q);
   return doc.save();
 }
 
@@ -537,6 +544,40 @@ function drawQrVector(
   });
 }
 
+/**
+ * The one line under the QR drawn at `rect` (the rule: qrCaption.ts), in the
+ * QR's own ink. Draws nothing when the line has no room on the page.
+ */
+function drawQrCaption(
+  page: PdfLibPage,
+  rgb: PdfLibRgb,
+  font: PdfLibFont,
+  rect: ResolvedQrRect,
+  q: QrRenderOptions,
+): void {
+  const { width, height } = page.getSize();
+  const size = qrCaptionSize(rect.size);
+  const ascent = font.heightAtSize(size, { descender: false });
+  const spot = placeQrCaption(
+    { width, height },
+    { left: rect.x, top: height - rect.y - rect.size, size: rect.size },
+    size,
+    {
+      width: font.widthOfTextAtSize(QR_CAPTION, size),
+      ascent,
+      descent: font.heightAtSize(size) - ascent,
+    },
+  );
+  if (!spot) return;
+  page.drawText(QR_CAPTION, {
+    x: spot.x,
+    y: height - spot.baseline,
+    size,
+    font,
+    color: rgb(...hexToRgb01(q.darkColor ?? DEFAULT_DARK)),
+  });
+}
+
 /** `#RGB` / `#RRGGBB` / `#RRGGBBAA` → [r, g, b] in 0..1 (alpha ignored —
  *  QR surfaces must stay opaque). */
 function hexToRgb01(hex: string): [number, number, number] {
@@ -570,6 +611,15 @@ interface PdfLibPage {
     color: unknown;
   }) => void;
   drawCircle: (o: { x: number; y: number; size: number; color: unknown }) => void;
+  drawText: (
+    text: string,
+    o: { x: number; y: number; size: number; font: PdfLibFont; color: unknown },
+  ) => void;
+}
+
+interface PdfLibFont {
+  widthOfTextAtSize: (text: string, size: number) => number;
+  heightAtSize: (size: number, o?: { descender?: boolean }) => number;
 }
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
@@ -578,9 +628,11 @@ interface PdfLibModule {
   PDFDocument: {
     load: (bytes: Uint8Array) => Promise<{
       getPages: () => PdfLibPage[];
+      embedFont: (font: string) => Promise<PdfLibFont>;
       save: () => Promise<Uint8Array>;
     }>;
   };
+  StandardFonts: { Helvetica: string };
   rgb: PdfLibRgb;
 }
 

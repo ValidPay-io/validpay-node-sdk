@@ -234,8 +234,10 @@ export async function buildCertificatePdf(info: CertificateInfo): Promise<Certif
 
   const base = await doc.save();
 
-  // ── Stamp the branded QR onto the certificate (shared contract path) ───
-  const stamped = await embedQr(base, {
+  // ── Stamp the branded QR onto the certificate (shared contract path);
+  // embedQr puts the one line, "verify.keyhalve.com", under it. The footer
+  // says to scan it. ───────────────────────────────────────────────────────
+  const finalPdf = await embedQr(base, {
     retrievalId: info.intentId,
     key: info.key,
     placement,
@@ -244,23 +246,7 @@ export async function buildCertificatePdf(info: CertificateInfo): Promise<Certif
     ...(info.qrMac !== undefined ? { qrMac: info.qrMac } : {}),
   });
 
-  // "Scan to verify" caption centered under the QR.
-  const doc2 = await PDFDocument.load(stamped);
-  const page2 = doc2.getPage(0);
-  const capFont = await doc2.embedFont(StandardFonts.HelveticaBold);
   const rect = resolveQrRect(placement, PAGE_W, PAGE_H);
-  const caption = "SCAN TO VERIFY";
-  const capSize = 9;
-  const capWidth = capFont.widthOfTextAtSize(caption, capSize);
-  page2.drawText(caption, {
-    x: rect.x + rect.size / 2 - capWidth / 2,
-    y: rect.y - 14,
-    size: capSize,
-    font: capFont,
-    color: rgb(...INK),
-  });
-  const finalPdf = await doc2.save();
-
   const brand = decideBrandedQr(info.verifyUrl, rect.size / PT_PER_MM);
   return {
     pdf: finalPdf,
