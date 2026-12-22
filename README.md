@@ -89,6 +89,7 @@ const result = await client.sealDocument({
   // placement default: 1.0in QR, bottom-right, 0.5in inset. Or:
   // placement: { anchor: "top-right", x: 0.5, y: 0.5, width: 1.2, units: "in" },
   // allPages: true,                     // stamp every page (wizard-style)
+  validFrom: "2026-01-01T00:00:00Z",     // both optional
   validUntil: "2027-01-01T00:00:00Z",
 });
 
@@ -204,6 +205,8 @@ Coordinates read the way you think about a page, and are identical to what the *
 | `page`   | 1-based page number | `1` |
 
 `{ anchor: "bottom-right", x: 36, y: 36, width: 90 }` sits 36pt in from the bottom and right edges — and stays bottom-right on any page size. Keep the QR **≥ ~72pt (1in)** so it scans reliably once printed; `embedQr` warns below that and throws if the placement runs off the page.
+
+Under the QR goes one line, `verify.keyhalve.com`, in the QR's color. It takes about 10pt under a 1in QR and 16pt under a 2in one: keep that strip of the page clear. When the QR sits too low for it, the line goes just above the QR.
 
 #### The branded QR (KeyHalve mark)
 

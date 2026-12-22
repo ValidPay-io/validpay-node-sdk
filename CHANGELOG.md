@@ -29,6 +29,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Every QR the kit stamps has one line under it, `verify.keyhalve.com`**, as
+  on the website: `embedQr()`, `sealDocument()` and the certificate of a file
+  that cannot be stamped (there it replaces "SCAN TO VERIFY"). The QR and its
+  place are unchanged.
+- `sealDocument()` takes `validFrom` (it was refused): sent as `valid_from`,
+  beside `valid_until`.
 - An API refusal now says what to do: `err.message` ends with the API's own
   sentence (for example "can only be sealed by a verified account",
   "Please confirm your email address first", "Sealing is paused because your
@@ -204,8 +210,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   draft. Returns `{ sealedPdf, intentId, qrMac, verifyUrl, certificateUrl,
   verificationUrl }`. Requires an account-linked API key with `intent:create`
   and the optional peer deps `pdf-lib` + `qrcode`. PDF input only in v0.2
-  (non-PDF throws `unsupported_file_type`); `validFrom` is not part of the
-  commit contract and throws `invalid_argument` (use `valid_until` only).
+  (non-PDF throws `unsupported_file_type`).
   Commit failures carry `details.reservation_id` / `details.qr_mac` (the
   draft stays held server-side, 24 h TTL, fail-closed); network-shaped commit
   failures are retried once automatically, and a retry answered
