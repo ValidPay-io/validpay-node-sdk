@@ -904,6 +904,7 @@ export class ValidPayClient {
     const timer = setTimeout(() => controller.abort(), this.timeout);
 
     let response: Response;
+    let text: string;
     try {
       response = await this.fetchImpl(url, {
         method,
@@ -911,13 +912,14 @@ export class ValidPayClient {
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: controller.signal,
       });
+      // The time limit covers the answer's body too (launch audit SDK-5).
+      text = await response.text();
     } catch (cause) {
       throw new ValidPayError("network_error", `Request to ${url} failed`, { cause });
     } finally {
       clearTimeout(timer);
     }
 
-    const text = await response.text();
     let json: unknown = undefined;
     if (text) {
       try {

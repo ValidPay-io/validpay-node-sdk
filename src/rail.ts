@@ -92,6 +92,50 @@ export async function fetchRailPiece(
    *  (`rail_binding_missing`). A stripped rail answer cannot change the API's
    *  own answer. */
   requireBinding = false,
+  /** How long the rail may take, answer body included (default 15 s), so a
+   *  verify never hangs on it (launch audit SDK-5). */
+  timeoutMs: number = DEFAULT_RAIL_TIMEOUT_MS,
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchRailPieceWithin(
+      fetchImpl,
+      railBaseUrl,
+      pinnedSpkiB64,
+      intentId,
+      expectedCommitmentHex,
+      qrMac,
+      requireBinding,
+      controller.signal,
+    );
+  } catch (err) {
+    if (err instanceof ValidPayError) throw err;
+    if (controller.signal.aborted) {
+      throw new ValidPayError(
+        "rail_unreachable",
+        `The KeyHalve rail did not answer within ${Math.round(timeoutMs / 1000)}s`,
+        { cause: err },
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Default time limit for one rail call, answer body included. */
+export const DEFAULT_RAIL_TIMEOUT_MS = 15_000;
+
+async function fetchRailPieceWithin(
+  fetchImpl: typeof fetch,
+  railBaseUrl: string,
+  pinnedSpkiB64: string,
+  intentId: string,
+  expectedCommitmentHex: string | undefined,
+  qrMac: string | undefined,
+  requireBinding: boolean,
+  signal: AbortSignal,
 ): Promise<string> {
   const base = railBaseUrl.replace(/\/+$/, "");
   const macQuery = qrMac !== undefined ? `?m=${encodeURIComponent(qrMac)}` : "";
@@ -100,6 +144,7 @@ export async function fetchRailPiece(
     res = await fetchImpl(`${base}/v1/piece/${encodeURIComponent(intentId)}${macQuery}`, {
       method: "GET",
       headers: { Accept: "application/json" },
+      signal,
     });
   } catch (cause) {
     throw new ValidPayError("rail_unreachable", "Could not reach the KeyHalve rail", { cause });
