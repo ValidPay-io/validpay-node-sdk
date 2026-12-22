@@ -60,7 +60,7 @@ function fakePage(content: FakePageContent): PdfJsPageLike {
 }
 
 describe("extractPageObstacles — text runs", () => {
-  it("maps a text run to a top-left-origin box (baseline minus one font-height)", async () => {
+  it("maps a text run to a top-left-origin box (one font-height up, the hanging letters down)", async () => {
     const page = fakePage({
       textItems: [
         // 12pt glyphs at user-space (100, 700), advance width 50.
@@ -73,7 +73,27 @@ describe("extractPageObstacles — text runs", () => {
     // Baseline in top-left space: 792 - 700 = 92; top edge = 92 - 12 = 80.
     expect(boxes[0]!.y).toBeCloseTo(80, 6);
     expect(boxes[0]!.width).toBeCloseTo(50, 6);
-    expect(boxes[0]!.height).toBeCloseTo(12, 6);
+    // pdf.js gave no descent for its font: a quarter of the font-height.
+    expect(boxes[0]!.height).toBeCloseTo(12 * 1.25, 6);
+  });
+
+  it("the letters hang as far as pdf.js measured for the run's font; an unlikely measure is not taken", async () => {
+    const run = { str: "gypsy", transform: [12, 0, 0, 12, 100, 700], width: 50, fontName: "f1" };
+    for (const [descent, hangs] of [[-0.2, 0.2], [-0.9, 0.25], [0.2, 0.25], [NaN, 0.25], [undefined, 0.25]] as const) {
+      const page = { ...fakePage({}), getTextContent: async () => ({ items: [run], styles: { f1: { descent } } }) };
+      const [box] = await extractPageObstacles(pdfjs, page);
+      expect(box!.height, `${descent}`).toBeCloseTo(12 * (1 + hangs), 6);
+    }
+  });
+
+  it("stops at its deadline, and gives the thread back on the way", async () => {
+    const items = Array.from({ length: 200_000 }, (_, i) => ({ str: "x", transform: [12, 0, 0, 12, i % 600, 700], width: 6 }));
+    let ticks = 0;
+    const beat = setInterval(() => ticks++, 1);
+    expect(await extractPageObstacles(pdfjs, fakePage({ textItems: items }))).toHaveLength(items.length);
+    clearInterval(beat);
+    expect(ticks).toBeGreaterThan(0);
+    await expect(extractPageObstacles(pdfjs, fakePage({ textItems: items }), { deadline: Date.now() - 1 })).rejects.toThrow("deadline");
   });
 
   it("skips whitespace-only and malformed runs", async () => {

@@ -23,7 +23,7 @@ const W = 612;
 const H = 792;
 const FONT = 10;
 const SMALL = 7;
-/** extractPageObstacles boxes a text run as [baseline - font size, baseline]. */
+/** extractPageObstacles boxes a text run as [baseline - font size, baseline + descent]. */
 const baselineForTop = (top: number, size: number) => H - (top + size);
 
 function mockApi() {
@@ -46,7 +46,7 @@ async function crowdedPage(hole: { x: number; y: number; size: number }, gap = 8
   const word = "Lorem";
   const ww = font.widthOfTextAtSize(word, FONT);
   const near = (x: number, top: number, w: number) =>
-    x < hole.x + hole.size + 8 && x + w > hole.x - 8 && top < hole.y + hole.size + 8 && top + FONT > hole.y - 8;
+    x < hole.x + hole.size + 8 && x + w > hole.x - 8 && top < hole.y + hole.size + 8 && top + FONT * 1.25 > hole.y - 8;
   for (let top = 30; top + FONT <= H - 30; top += 12) {
     for (let x = 30; x + ww <= W - 30; x += ww + 6) {
       if (!near(x, top, ww)) page.drawText(word, { x, y: baselineForTop(top, FONT), size: FONT, font });

@@ -117,10 +117,24 @@ interface PdfJsEntryLike extends PdfJsModuleLike {
     useSystemFonts?: boolean;
     isEvalSupported?: boolean;
     disableFontFace?: boolean;
+    verbosity?: number;
   }): PdfJsLoadingTaskLike;
 }
 
-async function loadPdfjs(): Promise<PdfJsEntryLike> {
+/** pdf.js on this PDF, for reading only. */
+export function openPdf(pdfjs: PdfJsEntryLike, pdf: Uint8Array): PdfJsLoadingTaskLike {
+  return pdfjs.getDocument({
+    // pdf.js may transfer the buffer to its worker — hand it a copy.
+    data: new Uint8Array(pdf),
+    useSystemFonts: true,
+    isEvalSupported: false,
+    disableFontFace: true,
+    // Its warnings (a font it has no file for...) are nothing to the caller's console.
+    verbosity: 0,
+  });
+}
+
+export async function loadPdfjs(): Promise<PdfJsEntryLike> {
   // Legacy build first: it is the plain-Node-compatible entry. The standard
   // build is the fallback for bundled/browser environments.
   try {
@@ -174,13 +188,7 @@ export async function extractAutoObstacles(
   let task: PdfJsLoadingTaskLike;
   let doc: PdfJsDocumentLike;
   try {
-    // pdf.js may transfer the buffer to its worker — hand it a copy.
-    task = pdfjs.getDocument({
-      data: new Uint8Array(pdf),
-      useSystemFonts: true,
-      isEvalSupported: false,
-      disableFontFace: true,
-    });
+    task = openPdf(pdfjs, pdf);
     doc = await task.promise;
   } catch (cause) {
     throw new ValidPayError(

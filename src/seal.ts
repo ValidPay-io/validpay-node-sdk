@@ -67,6 +67,7 @@ import {
   type QrPlacement,
 } from "./pdf.js";
 import { decideBrandedQr, PT_PER_MM } from "./brandedQr.js";
+import { readInkInTime } from "./pageInk.js";
 import { captionSideByInk } from "./smartPlace.js";
 import {
   isStampable,
@@ -695,12 +696,11 @@ export async function sealDocumentWithHttp(
     for (const page of targetPages) {
       placementFor.set(page, { ...(manualPlacement as QrPlacement), page });
     }
-    // The default corner is the kit's choice: read each page's ink (best
-    // effort: without the optional pdfjs-dist peer, or on a page it cannot
-    // read, the caption rule decides as before).
+    // The default corner is the kit's choice too: read each page's ink, within
+    // limits (pageInk.ts). For a page that was not read the caption rule
+    // decides, as before.
     if (params.placement === undefined) {
-      const geoms = await extractAutoObstacles(bytes, targetPages).catch(() => [] as PageObstacles[]);
-      for (const g of geoms) {
+      for (const g of await readInkInTime(bytes, targetPages)) {
         const rect = resolveQrRect(placementFor.get(g.page)!, g.pageWidthPt, g.pageHeightPt);
         const side = captionSideByInk(g.obstacles, g.pageWidthPt, g.pageHeightPt, {
           x: rect.x,

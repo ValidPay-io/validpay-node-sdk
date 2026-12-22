@@ -5,6 +5,7 @@
  *   - validpay-node-sdk  src/pdfObstacles.ts
  *   - validpay-mcp       src/pdfObstacles.ts
  *   - validpay-website   src/lib/pdfObstacles.ts
+ *   - ValidPay-API       src/services/pdfObstacles.ts (its corner stamper)
  *
  * Turns one pdf.js page into the obstacle boxes smartPlace.ts consumes —
  * top-left-origin points, matching the page's scale-1 viewport. The file
@@ -16,7 +17,11 @@
  * What is covered (best-effort by design):
  *   - TEXT: every non-whitespace run from getTextContent, one box per run
  *     (baseline + one font-height of ascent — the same approximation the
- *     wizard's click-to-fill layer uses).
+ *     wizard's click-to-fill layer uses — and the font's descent below the
+ *     baseline, so letters that hang (g, j, p, q, y) are ink too: pdf.js's
+ *     own measure of the run's font, 0.25 of the font-height when it gives
+ *     none. Dec 22, Command's read of the caption strip: a line placed just
+ *     above a QR could nick about 2 pt of hanging letters.)
  *   - IMAGES: paintImageXObject / paintInlineImageXObject /
  *     paintJpegXObject / paintImageMaskXObject / paintSolidColorImageMask
  *     from getOperatorList — the CTM-transformed unit square's bounding
@@ -57,13 +62,30 @@ export interface PdfJsPageLike {
     height: number;
     transform: ArrayLike<number>;
   };
-  getTextContent(): Promise<{ items: unknown[] }>;
+  getTextContent(): Promise<{ items: unknown[]; styles?: unknown }>;
   getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[] }>;
 }
 
 /** Fraction of the page area at/above which a box is background, not an
  *  obstacle (full-page washes, scanned rasters). */
 const BACKGROUND_COVERAGE = 0.9;
+
+/** A text run's descent below its baseline, as a fraction of its font-height,
+ *  when pdf.js gives none for its font (pdf.js gives Courier 0.157, Helvetica
+ *  0.207, Times 0.217: a little more than the most of those). */
+const DEFAULT_DESCENT = 0.25;
+
+/** The descent pdf.js measured for a run's font (its text style: a negative
+ *  fraction of the em), as a positive fraction; the default when it gives
+ *  none or an unlikely one. */
+function descentOf(styles: unknown, fontName: unknown): number {
+  if (typeof fontName !== "string" || styles === null || typeof styles !== "object") {
+    return DEFAULT_DESCENT;
+  }
+  const style = (styles as Record<string, { descent?: unknown } | undefined>)[fontName];
+  const d = style?.descent;
+  return typeof d === "number" && Number.isFinite(d) && d < 0 && d >= -0.5 ? -d : DEFAULT_DESCENT;
+}
 
 const IDENTITY: readonly number[] = [1, 0, 0, 1, 0, 0];
 
@@ -148,17 +170,45 @@ function findMinMax(args: unknown): ArrayLike<number> | null {
   return null;
 }
 
+/** The read was not done by its deadline (extractPageObstacles' `deadline`). */
+export class ObstacleReadPastDeadline extends Error {
+  constructor() {
+    super("The page's obstacles were not read by their deadline.");
+    this.name = "ObstacleReadPastDeadline";
+  }
+}
+
+/** How long the walk over a page's text and drawing goes on before it gives the thread back, ms. */
+const SLICE_MS = 8;
+
 /**
  * Extract the obstacle boxes of ONE pdf.js page, in top-left-origin points
  * of the scale-1 viewport — ready for smartPlace's chooseClearRect.
  *
+ * The walk over the page's text runs and drawing operators gives the thread
+ * back about every SLICE_MS (a big map's operator list would otherwise hold a
+ * browser tab, or a server's loop, for the whole walk: Command's read of the
+ * caption strip, Dec 22). With `deadline` (a Date.now() time) it stops with
+ * ObstacleReadPastDeadline once the deadline has passed.
+ *
  * Never throws for content it cannot interpret (that content is simply not
- * an obstacle); rejects only if pdf.js itself fails to read the page.
+ * an obstacle); rejects only if pdf.js itself fails to read the page, or the
+ * deadline passes.
  */
 export async function extractPageObstacles(
   pdfjs: PdfJsModuleLike,
   page: PdfJsPageLike,
+  options: { deadline?: number } = {},
 ): Promise<ObstacleBox[]> {
+  let sliceStart = Date.now();
+  /** Whether this slice has run its time (looked at every 256 steps). */
+  const due = (step: number): boolean => (step & 255) === 255 && Date.now() - sliceStart >= SLICE_MS;
+  /** Gives the thread back; past the deadline, stops. */
+  const giveBack = async (): Promise<void> => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (options.deadline !== undefined && Date.now() > options.deadline) throw new ObstacleReadPastDeadline();
+    sliceStart = Date.now();
+  };
   const viewport = page.getViewport({ scale: 1 });
   const pageW = viewport.width;
   const pageH = viewport.height;
@@ -172,11 +222,14 @@ export async function extractPageObstacles(
 
   // ── Text runs (viewport transform → top-left-origin pt directly) ────────
   const textContent = await page.getTextContent();
-  for (const item of textContent.items) {
+  for (let t = 0; t < textContent.items.length; t++) {
+    if (due(t)) await giveBack();
+    const item = textContent.items[t];
     const run = item as {
       str?: unknown;
       transform?: ArrayLike<number>;
       width?: unknown;
+      fontName?: unknown;
     };
     if (typeof run.str !== "string" || run.str.trim().length === 0) continue;
     if (!run.transform || typeof run.width !== "number") continue;
@@ -188,10 +241,11 @@ export async function extractPageObstacles(
     push({
       x: tx[4] ?? 0,
       // tx[5] is the BASELINE y in viewport space; approximate the top
-      // edge with one font-height of ascent (same as the wizard overlay).
+      // edge with one font-height of ascent (same as the wizard overlay),
+      // and the bottom edge with the font's descent below the baseline.
       y: (tx[5] ?? 0) - fontHeight,
       width: run.width,
-      height: fontHeight,
+      height: fontHeight * (1 + descentOf(textContent.styles, run.fontName)),
     });
   }
 
@@ -231,6 +285,7 @@ export async function extractPageObstacles(
   let ctm: ArrayLike<number> = IDENTITY;
   const stack: Array<ArrayLike<number>> = [];
   for (let i = 0; i < opList.fnArray.length; i++) {
+    if (due(i)) await giveBack();
     const fn = opList.fnArray[i];
     const args = opList.argsArray[i];
     if (fn === undefined) continue;
