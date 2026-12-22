@@ -158,6 +158,8 @@ const verifyUrl = buildVerifyUrl(retrievalId, key, { qrMac });
 
 `buildVerifyUrl` writes the key as base64url, because phone QR scanners and browser share-sheets mangle `+`, `/` and `=` in URL fragments. Build the link with it rather than by hand: a link without `m=` cannot carry the anti-fake code.
 
+Pass `tenant: "validpay"` to get the API's own form, `…/verify/<id>?t=validpay&m=<code>#key=…`; without it the link is `…/verify/<id>?m=<code>#key=…`. Both open.
+
 ### Placing the QR on a document (`embedQr`)
 
 For a PDF, `embedQr` builds the verify QR and stamps it onto the page for you — so you don't have to wire up a QR library, base64url the key, or wrestle with PDF coordinates (PDFs use a bottom-left origin; everything else uses top-left).

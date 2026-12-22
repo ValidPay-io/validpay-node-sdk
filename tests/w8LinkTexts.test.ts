@@ -19,6 +19,8 @@ const ALLOWED: Record<string, string[]> = {
     "// → https://verify.keyhalve.com/verify/<retrievalId>?m=<qrMac>#key=<key, base64url>",
     "qrMac, // the anti-fake code rides in the QR as ?m=",
     "const url  = buildVerifyUrl(retrievalId, key, { qrMac });   // ?m= code, base64url key in the fragment",
+    // His approved words (W-88: a, Dec 22): the no-tenant link, as it is written.
+    'Pass `tenant: "validpay"` to get the API\'s own form, `…/verify/<id>?t=validpay&m=<code>#key=…`; without it the link is `…/verify/<id>?m=<code>#key=…`. Both open.',
   ],
   "src/rail.ts": [
     "value as `qrMac` and it is forwarded as `?m=` on the piece request.",

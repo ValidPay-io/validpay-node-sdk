@@ -29,6 +29,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Texts that named the verify URL's code `?m=` now say `m=`.
 - **Every QR the kit stamps has one line under it, `verify.keyhalve.com`**, as
   on the website: `embedQr()`, `sealDocument()` and the certificate of a file
   that cannot be stamped (there it replaces "SCAN TO VERIFY"). The QR and its
