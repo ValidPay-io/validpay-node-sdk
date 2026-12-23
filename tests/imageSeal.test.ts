@@ -123,6 +123,29 @@ describe("sealDocument accepts an image → sealed PDF that scans", () => {
     },
   );
 
+  it("a phone's photo: the sealed page is upright, its QR scans, and where and when it was taken is not in it", async () => {
+    const { client } = mockApi();
+    // Held upright, a phone stores the photo on its side and says so (Orientation 6).
+    const photo = await sharp({ create: { width: 1300, height: 1000, channels: 3, background: { r: 210, g: 214, b: 220 } } })
+      .withExif({ IFD0: { Model: "PHONEMODEL" }, IFD2: { DateTimeOriginal: "2026:12:23 10:11:12" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "41/1 52/1 1234/100" } })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    expect((await sharp(photo).metadata()).orientation).toBe(6);
+    expect([photo.includes("PHONEMODEL"), photo.includes("2026:12:23")]).toEqual([true, true]);
+
+    const result = await client.sealDocument({
+      file: new Uint8Array(photo),
+      documentType: "photo",
+      placement: { anchor: "bottom-right", x: 0.5, y: 0.5, width: 1.5, units: "in" },
+    });
+    const sealed = Buffer.from(result.sealedPdf);
+    expect([sealed.includes("PHONEMODEL"), sealed.includes("2026:12:23"), sealed.includes("Exif")]).toEqual([false, false, false]);
+    const { width, height } = (await PDFDocument.load(new Uint8Array(sealed))).getPage(0).getSize();
+    expect(width / height).toBeCloseTo(1000 / 1300, 3);
+    expect(await decodeSealedQr(result.sealedPdf)).toBe(result.verifyUrl);
+  });
+
   it("preserves aspect ratio on a wide (landscape) image and still seals to one page", async () => {
     const { client } = mockApi();
     const image = await makeImage("png", 1600, 600);
