@@ -37,7 +37,7 @@ const TOGETHER = SHEETS.filter((s) => !s.file);
 /** A PDF of these pages, written by hand: exactly what the table says, and nothing else. */
 function pdfOf(sheets: Sheet[], drawn: string[] = []): Uint8Array {
   const elsewhere: string[] = [];
-  const said = (s: Sheet) => s.page.replace(/\{(\d+)\}/g, (_, n: string) => `${2 + 2 * sheets.length + elsewhere.push(n)} 0 R`);
+  const said = (s: Sheet) => s.page.replace(/\{([^}]+)\}/g, (_, n: string) => `${2 + 2 * sheets.length + elsewhere.push(n)} 0 R`);
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${sheets.length} /Kids [${sheets.map((_, i) => `${3 + 2 * i} 0 R`).join(" ")}] ${sheets[0]!.file ?? ""} >>`,
@@ -228,9 +228,30 @@ describe("a QR stands where the page's reader sees it", { timeout: 60_000 }, () 
     }
   });
 
-  it("an entry that is null counts as left out: what the file says for all its pages holds", async () => {
-    expect(NULLS).toHaveLength(4);
-    for (const s of NULLS) expect(await readPdfPageSizes(pdfOf([s])), s.name).toEqual([{ width: s.seen[0], height: s.seen[1] }]);
+  it("a null ends the search for an entry, as in the viewers: the page is stamped, and searched for a free place, as it is shown", async () => {
+    expect(NULLS).toHaveLength(5);
+    for (const s of NULLS) {
+      const pdf = pdfOf([s]);
+      const [width, height] = s.seen;
+      expect(await readPdfPageSizes(pdf), s.name).toEqual([{ width, height }]);
+      expect((await extractAutoObstacles(pdf, [1])).map((page) => [page.pageWidthPt, page.pageHeightPt]), s.name).toEqual([[width, height]]);
+      const [page] = await asShown(await embedQr(pdf, { retrievalId: ID, key: KEY, placement: { anchor: "bottom-right", x: 36, y: 36, width: 90 } }));
+      expect([page!.width, page!.height], s.name).toEqual([width, height]);
+      await expectQr(page!, cornerOf("bottom-right", s.seen, 36, 90), URL_OF_IT, s.name);
+    }
+  });
+
+  it("a corner or a unit that nobody knows is refused: it would be another corner, without a word", async () => {
+    const letter = pdfOf([sheet("a plain Letter page")]);
+    for (const [more, words] of [
+      [{ anchor: "center" }, "placement.anchor must be one of: top-left, top-right, bottom-left, bottom-right"],
+      [{ units: "cm" }, "placement.units must be one of: pt, mm, in"],
+      [{ units: "toString" }, "placement.units must be one of: pt, mm, in"],
+      [{ page: 1.5 }, "placement.page 1.5 is out of range (document has 1 page(s))"],
+    ] as Array<[object, string]>) {
+      const placement = { x: 36, y: 36, width: 72, ...more } as never;
+      await expect(embedQr(letter, { retrievalId: ID, key: KEY, placement })).rejects.toMatchObject({ code: "invalid_argument", message: words });
+    }
   });
 
   it("a QR flush with the page's edge is on the page", async () => {
@@ -395,7 +416,13 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       await task.destroy();
 
       const [{ obstacles }] = (await extractAutoObstacles(pdf, [1])) as [{ obstacles: Array<Box & { descentPt?: number }> }];
-      expect(obstacles).toHaveLength(5);
+      // The slanted one in small pieces, which leave its corners free: one box around it would not.
+      const pieces = obstacles.slice(4);
+      const [left, top] = [Math.min(...pieces.map((p) => p.x)), Math.min(...pieces.map((p) => p.y))];
+      const [right, bottom] = [Math.max(...pieces.map((p) => p.x + p.width)), Math.max(...pieces.map((p) => p.y + p.height))];
+      for (const p of pieces) expect(Math.max(p.width, p.height)).toBeLessThanOrEqual(12 * Math.SQRT2 + 0.001);
+      const covered = (x: number, y: number) => pieces.some((p) => x > p.x && x < p.x + p.width && y > p.y && y < p.y + p.height);
+      expect([covered(left + 4, top + 4), covered(right - 4, bottom - 4), covered((left + right) / 2, (top + bottom) / 2)]).toEqual([false, false, true]);
       const long = 6 * 8.33 * unit;
       const high = 10 * unit;
       const under = obstacles[0]!.descentPt!;
@@ -409,23 +436,50 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
         ["upside down", 200 - long, 150 - under, long, high + under],
         ["slanted", 250 - high * Math.SQRT1_2, 150 - (long + high) * Math.SQRT1_2, slant, slant],
       ] as Array<[string, number, number, number, number]>).entries()) {
-        const box = obstacles[i]!;
+        const box = i < 4 ? obstacles[i]! : { x: left, y: top, width: right - left, height: bottom - top };
         for (const [k, v] of [box.x, box.y, box.width, box.height].entries()) expect(v, `${what}, number ${k + 1}`).toBeCloseTo(want[k]!, 2);
       }
-      expect(obstacles.slice(1).map((box) => box.descentPt), "boxed whole").toEqual([undefined, undefined, undefined, undefined]);
+      expect(obstacles.slice(1).every((box) => box.descentPt === undefined), "boxed with the letters that hang under the line").toBe(true);
     });
   }
 
   it("a line of text up the right margin: the automatic place keeps off all of it", async () => {
     const doc = await PDFDocument.create();
     const font = await doc.embedFont(StandardFonts.Helvetica);
-    // Its letters stand from 570 to 580 pt across, from 60 to 293 pt above the page's lower edge.
-    doc.addPage([612, 792]).drawText("m".repeat(28), { x: 580, y: 60, size: 10, font, rotate: degrees(90) });
+    // Its letters stand from 570 to 580 pt across, and from the page's upper edge from 19 to 252 pt down.
+    doc.addPage([612, 792]).drawText("m".repeat(28), { x: 580, y: 540, size: 10, font, rotate: degrees(90) });
+    const { client } = api();
+    const placement = { mode: "auto", preferredAnchor: "top-right" } as const;
+    const { autoPlacement } = await client.sealDocument({ file: Buffer.from(await doc.save()), documentType: "invoice", placement });
+    const [d] = autoPlacement!;
+    expect(d!.fallback).toBe(false);
+    expect(d!.x + d!.widthPt <= 570 || d!.y >= 252, `the QR at ${d!.x}, ${d!.y}, ${d!.widthPt} wide`).toBe(true);
+  });
+
+  it.each([
+    ["CONFIDENTIAL", 110, 45, "bottom-right"],
+    // One box around this one is nine tenths of the page, which counts as its background.
+    ["CONFIDENTIAL", 130, -52, "bottom-left"],
+    ["DRAFT", 190, 55, "top-left"],
+  ] as const)("a word across the page (%s, %i pt, at %i degrees) leaves corners free: the QR goes into one, at its full size", async (word, size, turn, corner) => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const page = doc.addPage([612, 792]);
+    const [long, high, angle] = [font.widthOfTextAtSize(word, size), size * 0.72, (turn * Math.PI) / 180];
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    // Through the middle of the page.
+    page.drawText(word, { x: 306 - (long * cos - high * sin) / 2, y: 396 - (long * sin + high * cos) / 2, size, font, rotate: degrees(turn) });
+    if (word === "DRAFT") {
+      page.drawText("INV-1042", { x: 520, y: 750, size: 14, font });
+      page.drawText("Page 1 of 1", { x: 540, y: 40, size: 9, font });
+    }
     const { client } = api();
     const { autoPlacement } = await client.sealDocument({ file: Buffer.from(await doc.save()), documentType: "invoice", placement: "auto" });
     const [d] = autoPlacement!;
-    expect(d!.fallback).toBe(false);
-    expect(d!.x + d!.widthPt <= 570 || d!.y + d!.widthPt <= 792 - 293, `the QR at ${d!.x}, ${d!.y}, ${d!.widthPt} wide`).toBe(true);
+    expect(d).toMatchObject({ anchorTried: corner, widthPt: 108, fallback: false, branded: true });
+    // How far each corner of the QR is from the line through the middle of the letters: all to one side of them.
+    const off = [0, 108].flatMap((right) => [0, 108].map((down) => (396 - d!.y - down) * cos - (d!.x + right - 306) * sin));
+    expect(Math.min(...off.map((v) => v * Math.sign(off[0]!)))).toBeGreaterThan(high / 2);
   });
 
   it("pages that share their drawing: the QR is on the page asked for, and on no other", async () => {
@@ -473,7 +527,12 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     const letter = Buffer.from(pdfOf([sheet("a plain Letter page")]));
     for (const [placement, words] of [
       [{ x: 36, width: 72 }, "off the page"],
-      [{ x: 3, y: 3, width: 3, units: "cm" }, "off the page"],
+      [{ x: 3, y: 3, width: 3, units: "cm" }, "placement.units must be one of"],
+      [{ x: 36, y: 36, width: 72, anchor: "center" }, "placement.anchor must be one of"],
+      [{ x: 36, y: 36, width: 72, page: 1.5 }, "placement.page 1.5 is out of range"],
+      [{ mode: "auto", preferredAnchor: "center" }, "preferredAnchor must be one of"],
+      [{ mode: "auto", qrWidthPt: 72, preferredAnchor: "center" }, "preferredAnchor must be one of"],
+      [{ mode: "auto", qrWidthPt: 72, marginPt: -1 }, "marginPt/clearancePt >= 0"],
       [{ mode: "auto", minWidthPt: 120 }, "maxWidthPt >= minWidthPt"],
       [{ mode: "auto", maxWidthPt: 48 }, "maxWidthPt >= minWidthPt"],
       [{ mode: "auto", marginPt: -1 }, "marginPt/clearancePt >= 0"],
@@ -482,6 +541,14 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       const { client, asked } = api();
       const refused = await client.sealDocument({ file: letter, documentType: "invoice", placement: placement as never }).then(() => null, (e: unknown) => e);
       expect(refused, JSON.stringify(placement)).toMatchObject({ name: "ValidPayError", code: "invalid_argument", message: expect.stringContaining(words) });
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it("an empty tenant is refused before anything is reserved, for a page and for a file that gets a certificate", async () => {
+    for (const file of [Buffer.from(pdfOf([sheet("a plain Letter page")])), Buffer.from("no PDF")]) {
+      const { client, asked } = api();
+      await expect(client.sealDocument({ file, documentType: "invoice", tenant: "" })).rejects.toMatchObject({ code: "invalid_argument", message: "tenant must be non-empty when given" });
       expect(asked).toEqual([]);
     }
   });

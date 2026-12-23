@@ -573,6 +573,9 @@ export async function sealDocumentWithHttp(
 ): Promise<SealDocumentResult> {
   // ── Local validation (nothing reserved yet — plain errors) ──────────────
   checkSeal(params);
+  if (params.tenant === "") {
+    throw new ValidPayError("invalid_argument", "tenant must be non-empty when given");
+  }
   const window = validityWindow(params);
 
   const rawBytes = await loadFileBytes(params.file);
@@ -628,7 +631,7 @@ export async function sealDocumentWithHttp(
   const canonicalPage = allPages
     ? 1
     : ((autoPlacement !== null ? autoPlacement.page : manualPlacement?.page) ?? 1);
-  if (canonicalPage < 1 || canonicalPage > pageSizes.length) {
+  if (!pageSizes[canonicalPage - 1]) {
     throw new ValidPayError(
       "invalid_argument",
       `placement.page ${canonicalPage} is out of range (document has ${pageSizes.length} page(s))`,

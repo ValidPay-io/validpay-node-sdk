@@ -31,8 +31,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Every QR the kit stamps has one line under it, `verify.keyhalve.com`**, as
   on the website: `embedQr()`, `sealDocument()` and the certificate of a file
-  that cannot be stamped (there it replaces "SCAN TO VERIFY"). The QR and its
-  place are unchanged.
+  that cannot be stamped (there it replaces "SCAN TO VERIFY"). It does not move
+  the QR.
 - `sealDocument()` takes `validFrom` (it was refused): sent as `valid_from`,
   beside `valid_until`.
 - An API refusal now says what to do: `err.message` ends with the API's own
@@ -236,7 +236,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   the visible part, sideways or in another corner.
 - **PDF pages that share one content list.** The QR for one of them no longer
   comes out on the others too.
-- `placement: "auto"` keeps off text that runs up or down the page.
+- `placement: "auto"` keeps off text that runs up, down or slanting across the
+  page, and still uses the corners that a word across the page leaves free. It
+  keeps `minWidthPt` when that is more than the mark needs.
+- An unknown corner or unit, a page that is no whole number and an empty `tenant`
+  are refused (`invalid_argument`) before anything is reserved. Until now an
+  unknown corner meant the lower right one.
 - A QR flush with the page's edge is no longer refused for a rounding error.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates

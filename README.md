@@ -238,7 +238,7 @@ const url  = buildVerifyUrl(retrievalId, key, { qrMac });   // ?m= code, base64u
 const rect = resolveQrRect(placement, pageWidthPt, pageHeightPt); // → { x, y, size } in points from the page's bottom left corner
 ```
 
-The page's size is its size as a viewer shows it: `readPdfPageSizes(pdf)`. On a cropped or rotated page, PDF libraries draw in the coordinates of the whole, unrotated sheet: convert the rectangle, or let `embedQr` place it.
+The page's size is its size as a viewer shows it: `readPdfPageSizes(pdf)` (it uses the optional peer `pdf-lib`). On a page that is cropped, rotated or has a unit of its own (`/UserUnit`), PDF libraries draw in the coordinates of the whole, unrotated sheet: convert the rectangle, or let `embedQr` place it.
 
 ## How it works
 
