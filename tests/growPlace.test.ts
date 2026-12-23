@@ -113,6 +113,24 @@ describe("chooseGrowToFit — grow, dodge, shrink, fall back", () => {
     expect(r.logoFit).toBe(true);
   });
 
+  it("a largest size over the page's own counts as the page's: it does not go through every size there is", () => {
+    const most = chooseGrowToFit([], W, H, { logoTargetPt: TARGET, maxWidthPt: Number.MAX_SAFE_INTEGER });
+    expect(most.fallback).toBe(false);
+    expect(most.widthPt).toBeGreaterThan(W - 18 - 2);
+    expect(most.widthPt).toBeLessThanOrEqual(W - 18);
+    // And the sizes that are tried are those of before.
+    expect(chooseGrowToFit([], W, H, { logoTargetPt: TARGET, maxWidthPt: 1001 }).widthPt).toBe(593);
+    expect(chooseGrowToFit([], W, H, { logoTargetPt: TARGET, maxWidthPt: 1000 }).widthPt).toBe(594);
+  });
+
+  it("the caller's smallest size is kept, also when it is over the size that the mark needs", () => {
+    // The one free corner, at the lower right, is 116 pt wide and high.
+    const taken = [{ x: 0, y: 0, width: W, height: H - 116 }, { x: 0, y: H - 116, width: W - 116, height: 116 }];
+    const place = (minWidthPt: number) => chooseGrowToFit(taken, W, H, { logoTargetPt: 74, minWidthPt });
+    expect(place(80)).toMatchObject({ widthPt: 90, fallback: false, logoFit: true });
+    expect(place(100)).toMatchObject({ widthPt: 100, fallback: true, logoFit: true });
+  });
+
   it("validates its bounds", () => {
     expect(() => chooseGrowToFit([], W, H, { logoTargetPt: 0 })).toThrow();
     expect(() =>

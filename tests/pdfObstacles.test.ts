@@ -219,3 +219,20 @@ describe("extractPageObstacles — vector paths (constructPath minMax)", () => {
     expect(await extractPageObstacles(pdfjs, page)).toHaveLength(0);
   });
 });
+
+describe("text that does not stand upright on a level line", () => {
+  it("aslant: in small pieces, and at most 20,000 of them a page; a line that would need more gets one box", async () => {
+    const aslant = (width: number) => ({ str: "aslant", transform: [7.07, 7.07, -7.07, 7.07, 100, 300], width });
+    expect(await extractPageObstacles(pdfjs, fakePage({ textItems: [aslant(100)] }))).toHaveLength(9 * 2);
+    // 1,111 lines in 18 pieces each, and one box for each of the others.
+    const many = Array(3_000).fill(aslant(100));
+    expect(await extractPageObstacles(pdfjs, fakePage({ textItems: many }))).toHaveLength(1_111 * 18 + 1_889);
+    // One as long as the way to the moon: its one box is around the whole page, and counts as its background.
+    expect(await extractPageObstacles(pdfjs, fakePage({ textItems: [aslant(1e12)] }))).toEqual([]);
+  });
+
+  it("level, with letters that come out under the line: pdf.js gives a font that is turned over like mirrored letters, so both sides count", async () => {
+    const item = { str: "letters", transform: [10, 0, 0, -10, 100, 700], width: 50 };
+    expect(await extractPageObstacles(pdfjs, fakePage({ textItems: [item] }))).toEqual([{ x: 100, y: H - 710, width: 50, height: 20 }]);
+  });
+});

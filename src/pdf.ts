@@ -73,6 +73,14 @@ export interface QrPlacement {
 }
 
 const UNIT_TO_PT: Record<QrUnit, number> = { pt: 1, mm: 72 / 25.4, in: 72 };
+const ANCHORS: readonly unknown[] = ["top-left", "top-right", "bottom-left", "bottom-right"] satisfies QrAnchor[];
+
+/** From plain JavaScript any word can come for a corner: one that nobody knows would mean another corner without a word. */
+export function checkAnchor(name: string, anchor: unknown): void {
+  if (anchor !== undefined && !ANCHORS.includes(anchor)) {
+    throw new ValidPayError("invalid_argument", `${name} must be one of: ${ANCHORS.join(", ")}`);
+  }
+}
 
 /**
  * Smallest QR side we consider reliably scannable from a printed page at
@@ -326,7 +334,7 @@ export async function embedQr(
   const doc = await pdfLib.PDFDocument.load(pdf);
   const pages = doc.getPages();
   const pageIndex = (opts.placement.page ?? 1) - 1;
-  if (pageIndex < 0 || pageIndex >= pages.length) {
+  if (!pages[pageIndex]) {
     throw new ValidPayError(
       "invalid_argument",
       `placement.page ${opts.placement.page ?? 1} is out of range (document has ${pages.length} page(s))`,
@@ -362,8 +370,12 @@ const LAST_DIGIT_PT = 1e-6;
  * (partly) off it. `sealDocument` asks before it reserves an identity.
  */
 export function resolveQrRectOnPage(placement: QrPlacement, page: PdfPageSize): ResolvedQrRect {
+  checkAnchor("placement.anchor", placement.anchor);
+  if (!Object.hasOwn(UNIT_TO_PT, placement.units ?? "pt")) {
+    throw new ValidPayError("invalid_argument", `placement.units must be one of: ${Object.keys(UNIT_TO_PT).join(", ")}`);
+  }
   const rect = resolveQrRect(placement, page.width, page.height);
-  // (Asked so that a place that is no number, such as one in a unit nobody knows, is refused as well.)
+  // (Asked so that a place that is no number is refused as well.)
   const onThePage =
     rect.x >= -LAST_DIGIT_PT &&
     rect.y >= -LAST_DIGIT_PT &&

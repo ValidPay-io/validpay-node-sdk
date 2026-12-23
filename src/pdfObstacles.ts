@@ -80,6 +80,12 @@ export interface PdfJsPageLike {
 /** Fraction of the page area at/above which a box is background, not an
  *  obstacle (full-page washes, scanned rasters). */
 const BACKGROUND_COVERAGE = 0.9;
+/** A line of text that runs aslant (a word across the page) is boxed in squares
+ *  of this side, in points: one box around all of it would be most of the page,
+ *  with the corners that it leaves free. */
+const ASLANT_PIECE_PT = 12;
+/** The most such squares of a page; a line that would need more gets one box. */
+const ASLANT_PIECES_MAX = 20_000;
 
 /** A text run's descent below its baseline, as a fraction of its font-height,
  *  when pdf.js gives none for its font (pdf.js gives Courier 0.157, Helvetica
@@ -268,6 +274,7 @@ export async function extractPageObstacles(
   const aslant = viewport.transform[1] ?? 0;
   const unit = Math.abs(across) + Math.abs(aslant);
   const out: ObstacleBox[] = [];
+  let aslantPieces = ASLANT_PIECES_MAX;
 
   const push = (b: ObstacleBox): void => {
     if (!finiteBox(b)) return;
@@ -297,20 +304,38 @@ export async function extractPageObstacles(
     if (!Number.isFinite(fontHeight) || fontHeight <= 0) continue;
     const length = run.width * unit;
     const descentPt = fontHeight * descentOf(textContent.styles, run.fontName);
-    if (!(a0 > 0 && a3 < 0 && Math.abs(a1) * length <= a0)) {
+    const level = a0 > 0 && Math.abs(a1) * length <= a0;
+    if (!(level && a3 < 0)) {
       // Not level as shown (more than a point up or down over its length):
       // from the run's start along its own baseline, and its letters' height
       // to their own side of it. Until Dec 23 it was boxed as if it read
       // level, so a line up the margin counted as a few points of it.
       const along = Math.sqrt(a0 * a0 + a1 * a1);
-      const b = transformedBounds(
-        [a0 / along, a1 / along, a2 / fontHeight, a3 / fontHeight, tx[4] ?? 0, tx[5] ?? 0],
-        0,
-        -descentPt,
-        length,
-        fontHeight,
-      );
-      push({ x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY });
+      const m = [a0 / along, a1 / along, a2 / fontHeight, a3 / fontHeight, tx[4] ?? 0, tx[5] ?? 0];
+      // Level, but its letters under the line: they are mirrored, or drawn by a
+      // font that is itself turned over, and then stand on the line after all.
+      // pdf.js gives both alike, so both sides count.
+      const under = level ? fontHeight : descentPt;
+      const high = under + fontHeight;
+      // Up, down or upside down: one box is the line's own. Aslant: in pieces.
+      const aslant = Math.min(Math.abs(m[0]!), Math.abs(m[1]!)) * length > 1;
+      let across = aslant ? Math.ceil(length / ASLANT_PIECE_PT) : 1;
+      let up = aslant ? Math.ceil(high / ASLANT_PIECE_PT) : 1;
+      if (!(across * up <= aslantPieces)) across = up = 1;
+      if (aslant) aslantPieces -= across * up;
+      for (let piece = 0; piece < across * up; piece++) {
+        if (due()) await giveBack();
+        const i = piece % across;
+        const j = (piece - i) / across;
+        const b = transformedBounds(
+          m,
+          (length * i) / across,
+          (high * j) / up - under,
+          (length * (i + 1)) / across,
+          (high * (j + 1)) / up - under,
+        );
+        push({ x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY });
+      }
       continue;
     }
     push({

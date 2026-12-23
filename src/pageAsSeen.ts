@@ -5,18 +5,19 @@
  *
  * A page can say how it is to be shown: only a part of its sheet (/CropBox, what
  * "crop" in a PDF program writes), turned (/Rotate), in a unit of its own
- * (/UserUnit); and its sheet can begin elsewhere than at 0,0. Every viewer
- * follows that, and so does pdf.js, which the automatic placement measures the
- * page with. pdf-lib draws on the sheet as it lies, and its getSize() is the
+ * (/UserUnit); and its sheet can begin elsewhere than at 0,0. Viewers follow
+ * that (not every one the unit), and so does pdf.js, which the automatic
+ * placement measures the page with. pdf-lib draws on the sheet as it lies, and its getSize() is the
  * whole sheet's. So whoever draws on a page asks here for the page as shown, and
  * draws at its spots.
  *
  * Which part is shown is decided as pdf.js decides it, for broken pages too: a
  * crop that is no rectangle, is empty or misses the sheet counts as none, and one
- * larger than the sheet ends at the sheet's edges. (An entry that is null counts
- * as left out, as the PDF standard has it: what the file says for all its pages
- * holds then. pdf.js takes it for a broken one.) On a page that says nothing the
- * numbers are the ones drawn before, to the last digit.
+ * larger than the sheet ends at the sheet's edges. A null ends the search for an
+ * entry, in the page and in what the file says for all its pages, and says
+ * nothing: so do pdf.js and Chrome's PDFium, while pdf-lib's own search goes past
+ * it. On a page that says nothing the numbers are the ones drawn before, to the
+ * last digit.
  *
  * pdf-lib is handed in, not imported: it is an optional peer dependency.
  */
@@ -46,12 +47,13 @@ export interface PageWithBoxes {
   getMediaBox(): Rect;
   getCropBox(): Rect;
   getRotation(): { angle: number };
-  node: { lookup(name: unknown): unknown };
+  node: { lookup(name: unknown): unknown; ascend(visitor: (node: { get(name: unknown, keepNull: true): unknown }) => void): void };
 }
 
 /** What this asks of pdf-lib itself. */
 export interface PageLib {
   PDFName: { of(name: string): unknown };
+  PDFNull: unknown;
   degrees(angle: number): unknown;
 }
 
@@ -61,6 +63,16 @@ type Box = [number, number, number, number];
 /** The sheet of a page that names none (pdf.js: LETTER_SIZE_MEDIABOX). */
 const LETTER: Box = [0, 0, 612, 792];
 
+/** What pdf-lib reads for an entry of a page; it throws when the viewers' search for it ends in a null. */
+function unlessNull<T>(lib: PageLib, page: PageWithBoxes, entry: string, read: () => T): T {
+  let said: unknown;
+  page.node.ascend((node) => {
+    said ??= node.get(lib.PDFName.of(entry), true);
+  });
+  if (said === lib.PDFNull) throw new Error(`${entry} is null`);
+  return read();
+}
+
 /** A box as the page gives it, its corners put in order; null when it is broken or empty. */
 function boxOf(read: () => Rect): Box | null {
   try {
@@ -68,25 +80,25 @@ function boxOf(read: () => Rect): Box | null {
     const box: Box = [Math.min(x, x + width), Math.min(y, y + height), Math.max(x, x + width), Math.max(y, y + height)];
     return box[2] > box[0] && box[3] > box[1] ? box : null;
   } catch {
-    return null; // not four numbers
+    return null; // not four numbers, or null
   }
 }
 
 /** The part of the sheet that is shown. */
-function shownBox(page: PageWithBoxes): Box {
-  const sheet = boxOf(() => page.getMediaBox()) ?? LETTER;
-  const crop = boxOf(() => page.getCropBox()) ?? sheet;
+function shownBox(lib: PageLib, page: PageWithBoxes): Box {
+  const sheet = boxOf(() => unlessNull(lib, page, "MediaBox", () => page.getMediaBox())) ?? LETTER;
+  const crop = boxOf(() => unlessNull(lib, page, "CropBox", () => page.getCropBox())) ?? sheet;
   const both: Box = [Math.max(sheet[0], crop[0]), Math.max(sheet[1], crop[1]), Math.min(sheet[2], crop[2]), Math.min(sheet[3], crop[3])];
   return both[2] > both[0] && both[3] > both[1] ? both : sheet;
 }
 
 /** How far the page is turned when shown, clockwise: 0, 90, 180 or 270. */
-function turnOf(page: PageWithBoxes): number {
+function turnOf(lib: PageLib, page: PageWithBoxes): number {
   let angle = 0;
   try {
-    angle = page.getRotation().angle;
+    angle = unlessNull(lib, page, "Rotate", () => page.getRotation().angle);
   } catch {
-    return 0; // not a number
+    return 0; // not a number, or null
   }
   return angle % 90 === 0 ? ((angle % 360) + 360) % 360 : 0;
 }
@@ -102,9 +114,9 @@ function unitOf(lib: PageLib, page: PageWithBoxes, [left, bottom, right, top]: B
 }
 
 export function pageAsSeen(lib: PageLib, page: PageWithBoxes): PageAsSeen {
-  const box = shownBox(page);
+  const box = shownBox(lib, page);
   const [left, bottom, right, top] = box;
-  const turn = turnOf(page);
+  const turn = turnOf(lib, page);
   const unit = unitOf(lib, page, box);
   const onItsSide = turn === 90 || turn === 270;
   const length = (pt: number): number => pt / unit;
