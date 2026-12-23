@@ -1,6 +1,7 @@
 /**
  * The QR lands where the reader of the page sees it, upright, on the part of the
- * page that is shown (src/pageAsSeen.ts). A PDF page can be shown turned
+ * page that is shown (src/pageAsSeen.ts), also when the page's own drawing leaves
+ * something open (src/closePage.ts). A PDF page can be shown turned
  * (/Rotate), cropped (/CropBox), in a unit of its own (/UserUnit), and its sheet
  * can begin elsewhere than at 0,0.
  *
@@ -10,12 +11,14 @@
  * be noticed too; and the line under it.
  */
 import { readFileSync } from "node:fs";
+import { deflateRawSync, constants, deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { decodePDFRawStream, degrees, PDFDocument, PDFName, StandardFonts, type PDFArray, type PDFRawStream } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFRawStream, PDFRef, StandardFonts, type PDFArray } from "pdf-lib";
 import QRCode from "qrcode";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ValidPayClient } from "../src/client.js";
 import { extractAutoObstacles } from "../src/autoPlace.js";
+import { leftOpen } from "../src/leftOpen.js";
 import { embedQr, readPdfPageSizes, type QrAnchor } from "../src/pdf.js";
 import { expectOneLine, type TextLine } from "./qrCaptionRead.js";
 
@@ -269,13 +272,18 @@ describe("a QR stands where the page's reader sees it", { timeout: 60_000 }, () 
   });
 });
 
+/** Pages of these drawings can leave something open, and viewers show it without a word (src/leftOpen.ts). */
+const LEFT_OPEN = JSON.parse(readFileSync(new URL("./pages-left-open.json", import.meta.url), "utf8")) as Record<"pages" | "untouched", Array<{ name: string; pieces: string[] }>> & {
+  words: Array<{ name: string; pieces: string[]; stray: number[][]; closings: string }>;
+};
+
 /** A Letter page with this drawing, in as many pieces as given. */
-async function drawnPdf(...pieces: string[]): Promise<Uint8Array> {
+async function drawnPdf(...pieces: Array<string | PDFRawStream>): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const page = doc.addPage([612, 792]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   page.node.set(PDFName.of("Resources"), doc.context.obj({ Font: { F1: font.ref } }));
-  page.node.set(PDFName.of("Contents"), doc.context.obj(pieces.map((steps) => doc.context.register(doc.context.flateStream(steps)))));
+  page.node.set(PDFName.of("Contents"), doc.context.obj(pieces.map((p) => doc.context.register(typeof p === "string" ? doc.context.flateStream(Buffer.from(p, "latin1")) : p))));
   return doc.save();
 }
 /** The page draws what it drew before, and behind that comes the one QR, at its place. */
@@ -287,23 +295,192 @@ async function expectQrBehind(before: Shown, page: Shown, want: { left: number; 
   await expectQr({ ...page, shapes: page.shapes.slice(shapes), lines: page.lines.slice(lines) }, want, url, what);
 }
 
+/** The pieces of a page's drawing as they lie in the file. */
+async function piecesOf(bytes: Uint8Array, index = 0): Promise<PDFRawStream[]> {
+  const doc = await PDFDocument.load(bytes);
+  return (doc.getPage(index).node.Contents() as PDFArray).asArray().map((ref) => doc.context.lookup(ref) as PDFRawStream);
+}
+const stamped = (pdf: Uint8Array, page = 1) => embedQr(pdf, { retrievalId: ID, key: KEY, placement: { anchor: "bottom-right", x: 36, y: 36, width: 72, page } });
+const same = (one: PDFRawStream, other: PDFRawStream) => Buffer.from(one.contents).equals(Buffer.from(other.contents));
+const stepsOf = (piece: PDFRawStream) => Buffer.from(decodePDFRawStream(piece).decode()).toString("latin1").trim();
+
+describe("a page whose own drawing leaves something open", { timeout: 60_000 }, () => {
+  for (const { name, pieces } of [...LEFT_OPEN.pages, ...LEFT_OPEN.untouched]) {
+    it(name, async () => {
+      const files = [await drawnPdf(...pieces)];
+      // Also as most files have it: in one piece, and not in a list.
+      if (pieces.length === 1) files.push(pdfOf([sheet("a plain Letter page")], pieces));
+      for (const pdf of files) {
+        const [before] = await asShown(pdf);
+        for (const anchor of ["bottom-right", "top-left"] as const) {
+          const [page] = await asShown(await embedQr(pdf, { retrievalId: ID, key: KEY, placement: { anchor, x: 36, y: 36, width: 60 } }));
+          await expectQrBehind(before!, page!, cornerOf(anchor, [612, 792], 36, 60), URL_OF_IT, anchor);
+        }
+      }
+    });
+  }
+
+  it("a file of all of them, sealed on every page: at the default corner and by \"auto\"", async () => {
+    const doc = await PDFDocument.create();
+    for (const { pieces } of LEFT_OPEN.pages) {
+      const [page] = await doc.copyPages(await PDFDocument.load(await drawnPdf(...pieces)), [0]);
+      doc.addPage(page!);
+    }
+    const file = Buffer.from(await doc.save());
+    const before = await asShown(file);
+    for (const placement of [undefined, "auto"] as const) {
+      const { client } = api();
+      const sealed = await client.sealDocument({ file, documentType: "invoice", allPages: true, ...(placement ? { placement } : {}) });
+      const pages = await asShown(sealed.sealedPdf);
+      expect(pages).toHaveLength(LEFT_OPEN.pages.length);
+      for (const [i, { name }] of LEFT_OPEN.pages.entries()) {
+        const auto = sealed.autoPlacement?.[i];
+        const want = auto ? { left: auto.x, top: auto.y, size: auto.widthPt } : cornerOf("bottom-right", [612, 792], 36, 72);
+        await expectQrBehind(before[i]!, pages[i]!, want, sealed.verifyUrl.replace("#", `&p=${i + 1}#`), name);
+      }
+    }
+  });
+
+  it("its own steps are not touched on a guess: they stay byte for byte", async () => {
+    for (const { name, pieces } of LEFT_OPEN.untouched) {
+      const pdf = await drawnPdf(...pieces);
+      const [own, all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
+      expect(own.map((piece, n) => same(piece, all[n + 1]!)), name).toEqual(own.map(() => true));
+    }
+  });
+
+  it("a restore with nothing to restore: only the piece it stands in is written anew", async () => {
+    const pdf = await drawnPdf("1 0 0 1 50 50 cm\n", "1 w Q 0 0 10 10 re f\n", "0 0 20 20 re f\n");
+    const [own, all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
+    expect(own.map((piece, n) => same(piece, all[n + 1]!))).toEqual([true, false, true]);
+    expect(stepsOf(all[2]!)).toBe("1 w   0 0 10 10 re f");
+  });
+
+  it("a piece that two pages share is written anew for the page that has nothing to restore there, and for that page alone", async () => {
+    const doc = await PDFDocument.create();
+    const [move, save, shared] = ["1 0 0 1 50 50 cm\n", "q 1 0 0 1 50 50 cm\n", "1 w Q 0 0 10 10 re f\n"].map((steps) => doc.context.register(doc.context.flateStream(steps)));
+    for (const first of [move!, save!]) doc.addPage([612, 792]).node.set(PDFName.of("Contents"), doc.context.obj([first, shared!]));
+    const pdf = await doc.save();
+    const before = await asShown(pdf);
+    const both = await stamped(await stamped(pdf, 1), 2);
+    expect([stepsOf((await piecesOf(both, 0))[2]!), stepsOf((await piecesOf(both, 1))[2]!)]).toEqual(["1 w   0 0 10 10 re f", "1 w Q 0 0 10 10 re f"]);
+    for (const [n, page] of (await asShown(both)).entries()) await expectQrBehind(before[n]!, page, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, `page ${n + 1}`);
+  });
+
+  const STRAY = "1 0 0 1 50 50 cm Q 0 0 10 10 re f";
+  const OPEN = "q 1 0 0 1 50 50 cm 0 0 10 10 re f";
+  /** A piece packed as the page says. */
+  async function packed(contents: string | Uint8Array, said: Record<string, string | string[] | Record<string, string | number>>): Promise<PDFRawStream> {
+    const { context } = await PDFDocument.create();
+    return PDFRawStream.of(context.obj(said), typeof contents === "string" ? Buffer.from(contents, "latin1") : contents);
+  }
+  /** Adobe's base 85, as ReportLab writes every page. */
+  function ascii85(bytes: Uint8Array): string {
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 4) {
+      const some = bytes.subarray(i, i + 4);
+      let value = [0, 1, 2, 3].reduce((sum, n) => sum * 256 + (some[n] ?? 0), 0);
+      let letters = "";
+      for (let n = 0; n < 5; n++) [letters, value] = [String.fromCharCode(33 + (value % 85)) + letters, Math.floor(value / 85)];
+      text += value === 0 && letters === "!!!!!" && some.length === 4 ? "z" : letters.slice(0, some.length + 1);
+    }
+    return `${text}~>`;
+  }
+
+  it("a drawing is read however programs usually pack it, and looks as it did", async () => {
+    const zipped = deflateSync(STRAY);
+    for (const [what, contents, said] of [
+      ["not at all", STRAY, {}],
+      ["as nearly every program does", zipped, { Filter: "FlateDecode" }],
+      ["the same, written as a list", zipped, { Filter: ["FlateDecode"] }],
+      ["the same, a line end counted in", Buffer.concat([zipped, Buffer.from("\r\n")]), { Filter: "FlateDecode" }],
+      // A save never closed: only a closing goes behind these.
+      ["the same, in letters", ascii85(deflateSync(OPEN)), { Filter: ["ASCII85Decode", "FlateDecode"] }],
+      ["in letters only", ascii85(Buffer.from(OPEN)), { Filter: "ASCII85Decode" }],
+      ["in the digits 0 to F", `${Buffer.from(OPEN).toString("hex")}>`, { Filter: "ASCIIHexDecode" }],
+    ] as const) {
+      const pdf = await drawnPdf(await packed(contents, said as never));
+      const [before] = await asShown(pdf);
+      const [page] = await asShown(await stamped(pdf));
+      await expectQrBehind(before!, page!, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, what);
+    }
+  });
+
+  it("a drawing that is not read here, or not known to be exact, is sealed as it is", async () => {
+    const zipped = deflateSync(STRAY);
+    // Packed line by line, each line's first byte says how (a predictor): pdf-lib hands those bytes back as if they were steps.
+    const rows = Buffer.concat((STRAY.padEnd(40).match(/.{8}/g) ?? []).map((row) => Buffer.concat([Buffer.of(0), Buffer.from(row)])));
+    const some = deflateRawSync(Buffer.alloc(1024 * 1024, " "), { finishFlush: constants.Z_FULL_FLUSH });
+    for (const [what, contents, said] of [
+      ["a way nobody knows", OPEN, { Filter: "Nothing" }],
+      ["kept in a file of its own", OPEN, { F: "other.txt" }],
+      ["damaged", Buffer.from("no such thing"), { Filter: "FlateDecode" }],
+      ["its check sum does not fit", Buffer.from(zipped.map((value, n) => (n === zipped.length - 1 ? value ^ 1 : value))), { Filter: "FlateDecode" }],
+      ["with a predictor", deflateSync(rows), { Filter: "FlateDecode", DecodeParms: { Predictor: 12, Columns: 8 } }],
+      ["the same, by its short name", deflateSync(rows), { Filter: "FlateDecode", DP: { Predictor: 12, Columns: 8 } }],
+      ["packed twice", deflateSync(zipped), { Filter: ["FlateDecode", "FlateDecode"] }],
+      // Read, but whether it came out as it went in is not known: a restore too many stays in it.
+      ["in letters, with a restore too many", ascii85(zipped), { Filter: ["ASCII85Decode", "FlateDecode"] }],
+      ["in letters only, with one", ascii85(Buffer.from(STRAY)), { Filter: "ASCII85Decode" }],
+      ["17 MB of steps", OPEN.padEnd(17 * 1024 * 1024), {}],
+      ["17 MB of steps in 17 KB", deflateSync(OPEN.padEnd(17 * 1024 * 1024)), { Filter: "FlateDecode" }],
+      ["64 MB in 64 KB", Buffer.concat([Buffer.of(0x78, 0x9c), ...Array.from({ length: 64 }, () => some), Buffer.of(3, 0, 0, 0, 0, 0)]), { Filter: "FlateDecode" }],
+    ] as const) {
+      const pdf = await drawnPdf(await packed(contents, said as never));
+      const [[own], all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
+      // pdf-lib's own save, the page's piece, pdf-lib's own restore, and the QR with its line.
+      expect(all, what).toHaveLength(4);
+      expect(same(all[1]!, own!), what).toBe(true);
+    }
+    // One of 15 MB is read: the closing that it lacks is there.
+    expect(await piecesOf(await stamped(await drawnPdf(OPEN.padEnd(15 * 1024 * 1024))))).toHaveLength(5);
+  });
+
+  it("what is read of a document's drawings counts together, over all the pages that are sealed", async () => {
+    /** How many pieces each page's drawing has once the document is sealed on every page; the last one always leaves something open. */
+    const sealedPieces = async (pages: (doc: PDFDocument) => unknown[]) => {
+      const doc = await PDFDocument.create();
+      const last = doc.context.register(doc.context.flateStream(OPEN));
+      for (const contents of [...pages(doc), [last]]) doc.addPage([612, 792]).node.set(PDFName.of("Contents"), doc.context.obj(contents as never));
+      const { sealedPdf } = await api().client.sealDocument({ file: Buffer.from(await doc.save()), documentType: "invoice", allPages: true });
+      const sealed = await PDFDocument.load(sealedPdf);
+      return sealed.getPages().map((page) => (page.node.Contents() as PDFArray).size());
+    };
+    // pdf-lib's own save, the page's pieces, the closing that it lacks if it was read, pdf-lib's own restore, and the QR with its line.
+    const large = OPEN.padEnd(17 * 1024 * 1024);
+    expect(await sealedPieces(() => []), "nothing before it").toEqual([5]);
+    expect(await sealedPieces(({ context }) => [[context.register(context.flateStream(large))]]), "17 MB of steps in 17 KB").toEqual([4, 4]);
+    expect(await sealedPieces(({ context }) => [[context.register(context.stream(large))]]), "17 MB in the file: nothing is unpacked").toEqual([4, 5]);
+    expect(await sealedPieces(({ context }) => [Array(17_000).fill(context.register(context.stream("1 w\n")))]), "a small piece named many thousand times").toEqual([17_003, 4]);
+    // 9 MB of steps on each of two pages; what stands behind it there is not in the file, so none of the two is read after all.
+    expect(await sealedPieces(({ context }) => Array(2).fill([context.register(context.flateStream(" ".repeat(9 * 1024 * 1024))), PDFRef.of(9_999)])), "18 MB on two pages").toEqual([5, 5, 4]);
+  });
+
+  it("a page that leaves more open than any real one is sealed as it is", async () => {
+    for (const [saves, pieces] of [[1_000, 5], [1_001, 4]] as const) {
+      expect(await piecesOf(await stamped(await drawnPdf(`${"q ".repeat(saves)}0 0 10 10 re f`))), `${saves} saves never closed`).toHaveLength(pieces);
+    }
+  });
+
+  it("what counts as a save and as a restore, what only looks like one, and what a drawing lacks at its end", () => {
+    const read = (...pieces: string[]) => leftOpen(pieces.map((piece) => Uint8Array.from(Buffer.from(piece, "latin1"))));
+    for (const { name, pieces, ...left } of LEFT_OPEN.words) expect(read(...pieces), name).toEqual(left);
+    expect(() => read("BI /W 9 /H 1 /BPC 8 /CS /G ID \x01\x02"), "a picture without an end").toThrow();
+    expect(() => read("[".repeat(5_000)), "lists in lists without an end").toThrow();
+    expect(read("(".repeat(1_000)).closings).toBe(`\n${")".repeat(1_000)}\n`);
+    for (const drawing of ["(".repeat(1_001), `${"q ".repeat(1_000)}(a`]) expect(() => read(drawing), "more left open than any real one").toThrow();
+  });
+});
+
 describe("what a page has besides the QR", { timeout: 60_000 }, () => {
-  /** The pieces of the first page's drawing as they lie in the file. */
-  const piecesOf = async (bytes: Uint8Array) => {
-    const doc = await PDFDocument.load(bytes);
-    return (doc.getPage(0).node.Contents() as PDFArray).asArray().map((ref) => doc.context.lookup(ref) as PDFRawStream);
-  };
-  const stamped = (pdf: Uint8Array) => embedQr(pdf, { retrievalId: ID, key: KEY, placement: { anchor: "bottom-right", x: 36, y: 36, width: 72 } });
-  const same = (one: PDFRawStream, other: PDFRawStream) => Buffer.from(one.contents).equals(Buffer.from(other.contents));
 
   it("an ordinary page gets nothing added and nothing changed, byte for byte", async () => {
     const pdf = await drawnPdf("q 1 0 0 1 50 50 cm 0 0 100 100 re f Q % a Q", "\nBT /F1 12 Tf (q) Tj ET");
     const own = await piecesOf(pdf);
     const all = await piecesOf(await stamped(pdf));
-    const words = (piece: PDFRawStream) => Buffer.from(decodePDFRawStream(piece).decode()).toString("latin1").trim();
     // pdf-lib's own save, the page's two pieces, pdf-lib's own restore, and the QR with its line.
     expect(all).toHaveLength(5);
-    expect([words(all[0]!), words(all[3]!)]).toEqual(["q", "Q"]);
+    expect([stepsOf(all[0]!), stepsOf(all[3]!)]).toEqual(["q", "Q"]);
     expect([same(all[1]!, own[0]!), same(all[2]!, own[1]!)]).toEqual([true, true]);
   });
 
