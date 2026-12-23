@@ -254,13 +254,16 @@ export function pageSizeForImage(pxWidth: number, pxHeight: number): { width: nu
   return { width: w * scale, height: h * scale };
 }
 
+/** The most a TIFF's page is long, 200 inches: some viewers show no longer one. */
+const MAX_PAGE_SIDE_PT = 14_400;
 /** A TIFF's page has the size it is printed at, so that a QR placed by inches is where it
  *  was placed. (A small one, a receipt, is made larger, as any image is.) One whose file
  *  states no resolution is laid out as any image. */
 function pageSizeForTiffPage({ width, height, printed }: TiffPage): { width: number; height: number } {
-  if (!printed) return pageSizeForImage(width, height);
-  const larger = Math.max(1, MIN_SHORT_SIDE_PT / Math.min(printed.width, printed.height));
-  return { width: printed.width * larger, height: printed.height * larger };
+  const size = printed ?? pageSizeForImage(width, height);
+  const larger = Math.max(1, MIN_SHORT_SIDE_PT / Math.min(size.width, size.height));
+  const scale = Math.min(larger, MAX_PAGE_SIDE_PT / Math.max(size.width, size.height));
+  return { width: size.width * scale, height: size.height * scale };
 }
 
 function undecodable(format: DetectedInputType, cause: unknown): ValidPayError {

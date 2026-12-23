@@ -235,8 +235,10 @@ If you render PDFs with a different library, the two pure helpers are exported t
 import { buildVerifyUrl, resolveQrRect } from "@validpay/node-sdk";
 
 const url  = buildVerifyUrl(retrievalId, key, { qrMac });   // ?m= code, base64url key in the fragment
-const rect = resolveQrRect(placement, pageWidthPt, pageHeightPt); // → { x, y, size } in pdf bottom-left points
+const rect = resolveQrRect(placement, pageWidthPt, pageHeightPt); // → { x, y, size } in points from the page's bottom left corner
 ```
+
+The page's size is its size as a viewer shows it: `readPdfPageSizes(pdf)`. On a cropped or rotated page, PDF libraries draw in the coordinates of the whole, unrotated sheet: convert the rectangle, or let `embedQr` place it.
 
 ## How it works
 

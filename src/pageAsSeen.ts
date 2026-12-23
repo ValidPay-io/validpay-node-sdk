@@ -13,7 +13,9 @@
  *
  * Which part is shown is decided as pdf.js decides it, for broken pages too: a
  * crop that is no rectangle, is empty or misses the sheet counts as none, and one
- * larger than the sheet ends at the sheet's edges. On a page that says nothing the
+ * larger than the sheet ends at the sheet's edges. (An entry that is null counts
+ * as left out, as the PDF standard has it: what the file says for all its pages
+ * holds then. pdf.js takes it for a broken one.) On a page that says nothing the
  * numbers are the ones drawn before, to the last digit.
  *
  * pdf-lib is handed in, not imported: it is an optional peer dependency.

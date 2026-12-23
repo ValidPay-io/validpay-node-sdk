@@ -4,10 +4,10 @@
  * (/Rotate), cropped (/CropBox), in a unit of its own (/UserUnit), and its sheet
  * can begin elsewhere than at 0,0.
  *
- * The pages are those of tests/pages-as-seen.json, which the website, the API and
- * the Python kit hold themselves to as well. Every stamped file is read back with
- * pdf.js, the way a viewer shows it: the QR's square, and each of its dark modules,
- * so a QR on its side or mirrored would be noticed too; and the line under it.
+ * The pages are those of tests/pages-as-seen.json, the same file as in the Python
+ * kit. Every stamped file is read back with pdf.js, the way a viewer shows it: the
+ * QR's square, and each of its dark modules, so a QR on its side or mirrored would
+ * be noticed too; and the line under it.
  */
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
@@ -29,26 +29,29 @@ interface Sheet {
   broken?: boolean;
   seen: [number, number];
 }
-const { pages: SHEETS } = JSON.parse(
+const { pages: SHEETS, nulls: NULLS } = JSON.parse(
   readFileSync(new URL("./pages-as-seen.json", import.meta.url), "utf8"),
-) as { pages: Sheet[] };
+) as { pages: Sheet[]; nulls: Sheet[] };
 const sheet = (name: string): Sheet => SHEETS.find((s) => s.name === name)!;
 /** Those that can stand in one file (what is written for the whole file would count for all). */
 const TOGETHER = SHEETS.filter((s) => !s.file);
 
 /** A PDF of these pages, written by hand: exactly what the table says, and nothing else. */
 function pdfOf(sheets: Sheet[], drawn: string[] = []): Uint8Array {
+  const elsewhere: string[] = [];
+  const said = (s: Sheet) => s.page.replace(/\{(\d+)\}/g, (_, n: string) => `${2 + 2 * sheets.length + elsewhere.push(n)} 0 R`);
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${sheets.length} /Kids [${sheets.map((_, i) => `${3 + 2 * i} 0 R`).join(" ")}] ${sheets[0]!.file ?? ""} >>`,
     ...sheets.flatMap((s, i) => {
       const ink = drawn[i] ?? "";
       return [
-        `<< /Type /Page /Parent 2 0 R ${s.page} /Resources << >> /Contents ${4 + 2 * i} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R ${said(s)} /Resources << >> /Contents ${4 + 2 * i} 0 R >>`,
         `<< /Length ${ink.length} >>\nstream\n${ink}\nendstream`,
       ];
     }),
   ];
+  objects.push(...elsewhere);
   let text = "%PDF-1.7\n";
   const starts = objects.map((o, i) => {
     const at = text.length;
@@ -74,7 +77,7 @@ const times = (m: ArrayLike<number>, n: ArrayLike<number>) => pdfjs.Util.transfo
 
 /** Every page as pdf.js shows it. */
 async function asShown(bytes: Uint8Array): Promise<Shown[]> {
-  const task = pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, useSystemFonts: false, verbosity: 0 });
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, verbosity: 0 });
   const doc = await task.promise;
   const out: Shown[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
@@ -225,6 +228,11 @@ describe("a QR stands where the page's reader sees it", { timeout: 60_000 }, () 
         expect(page!.lines.map((l) => l.y > page!.height - top), name).toEqual([top === 126]);
       }
     }
+  });
+
+  it("an entry that is null counts as left out: what the file says for all its pages holds", async () => {
+    expect(NULLS).toHaveLength(4);
+    for (const s of NULLS) expect(await readPdfPageSizes(pdfOf([s])), s.name).toEqual([{ width: s.seen[0], height: s.seen[1] }]);
   });
 
   it("a QR flush with the page's edge is on the page", async () => {
@@ -435,7 +443,7 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
   for (const name of ["a plain Letter page", "turned 90", "turned 180", "turned 270", "a sheet that begins at 1000, -200", "a unit of its own, two points long"]) {
     it(`${name}: a line of text counts where it is shown, whichever way it reads`, async () => {
       const file = pdfOf([sheet(name)]);
-      const task = pdfjs.getDocument({ data: file.slice(), isEvalSupported: false, verbosity: 0 });
+      const task = pdfjs.getDocument({ data: new Uint8Array(file), verbosity: 0 });
       const view = (await (await task.promise).getPage(1)).getViewport({ scale: 1 });
       const unit = Math.hypot(view.transform[0]!, view.transform[1]!);
       const doc = await PDFDocument.load(file);
@@ -524,6 +532,23 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     ] as const) {
       const { client, asked } = api();
       await expect(client.sealDocument({ file, documentType: "invoice", ...more })).rejects.toThrow("off the page");
+      expect(asked).toEqual([]);
+    }
+  });
+
+  it("a place that is no number, and numbers that \"auto\" cannot work with, are refused before anything is reserved", async () => {
+    const letter = Buffer.from(pdfOf([sheet("a plain Letter page")]));
+    for (const [placement, words] of [
+      [{ x: 36, width: 72 }, "off the page"],
+      [{ x: 3, y: 3, width: 3, units: "cm" }, "off the page"],
+      [{ mode: "auto", minWidthPt: 120 }, "maxWidthPt >= minWidthPt"],
+      [{ mode: "auto", maxWidthPt: 48 }, "maxWidthPt >= minWidthPt"],
+      [{ mode: "auto", marginPt: -1 }, "marginPt/clearancePt >= 0"],
+      [{ mode: "auto", clearancePt: NaN }, "marginPt/clearancePt >= 0"],
+    ] as Array<[object, string]>) {
+      const { client, asked } = api();
+      const refused = await client.sealDocument({ file: letter, documentType: "invoice", placement: placement as never }).then(() => null, (e: unknown) => e);
+      expect(refused, JSON.stringify(placement)).toMatchObject({ name: "ValidPayError", code: "invalid_argument", message: expect.stringContaining(words) });
       expect(asked).toEqual([]);
     }
   });

@@ -85,3 +85,32 @@ export function tiffOf(pictures: TiffPicture[], order: "II" | "MM" = "II"): Buff
   });
   return Buffer.concat(parts);
 }
+
+/** A small file made to be read for long: `pages` real pages of 4 by 4, each with `entries`
+ *  entries in its header, and the headers lie in each other, 12 bytes apart. (So each entry
+ *  is written once and counts for every page. At most `entries` less 10 pages.) */
+export function headersInEachOther(pages: number, entries: number): Buffer {
+  const cells = pages + entries + 2;
+  const base = 8;
+  const file = Buffer.alloc(base + 12 * cells);
+  file.write("II*\0", 0, "latin1");
+  file.writeUInt32LE(base, 4);
+  // Of a cell's 12 bytes the first two say how many entries the header has that begins here;
+  // the ten behind them begin an entry, or are the end of a header: where the next one is.
+  const real = [[256, 4], [257, 4], [258, 8], [259, 1], [262, 1], [273, base], [277, 1], [278, 4], [279, 16]];
+  for (let n = 0; n < cells; n++) {
+    const cell = base + 12 * n;
+    file.writeUInt16LE(entries, cell);
+    if (n >= entries) {
+      file.writeUInt32LE(n - entries < pages - 1 ? cell + 12 * (1 - entries) : 0, cell + 2);
+      continue;
+    }
+    // Below the numbers of the real entries, or above them: some that nobody knows.
+    const [tag, value] = n < pages ? [Math.min(n + 1, 253), 0] : (real[n - pages] ?? [1000 + n, 0]);
+    file.writeUInt16LE(tag!, cell + 2);
+    file.writeUInt16LE(3, cell + 4);
+    file.writeUInt32LE(1, cell + 6);
+    file.writeUInt16LE(value!, cell + 10);
+  }
+  return file;
+}
