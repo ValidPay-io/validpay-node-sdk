@@ -11,12 +11,15 @@ import { describe, expect, it, vi } from "vitest";
 import { ValidPayClient } from "../src/client.js";
 import { normalizeToPdf, pageSizeForImage } from "../src/imageInput.js";
 import { TIFF_MAX_PIXELS, TIFF_PAGE_MAX_PIXELS, tiffPagesAsPdf, type PdfLibForPages, type SharpForPages } from "../src/tiffPages.js";
-import { CAPTION, readLines } from "./qrCaptionRead.js";
+import { CAPTION, pageDrawing, readLines } from "./qrCaptionRead.js";
 import { tiffOf, type TiffPicture } from "./tiffFile.js";
 
-/** Of every page: its size in points, and its picture. */
+/** Of every page: its size in points, and its picture, which lies over the whole of it. */
 async function pagesOf(pdf: Uint8Array) {
   const doc = await PDFDocument.load(pdf);
+  for (const [n, page] of doc.getPages().entries()) {
+    expect(await pageDrawing(pdf, n)).toContain(`\n${page.getWidth()} 0 0 ${page.getHeight()} 0 0 cm\n`);
+  }
   return doc.getPages().map((page) => {
     const pictures = page.node.Resources()!.lookup(PDFName.of("XObject")) as unknown as { values(): unknown[] };
     const drawn = pictures.values().map((ref) => doc.context.lookup(ref as never) as unknown as PDFRawStream);
@@ -60,10 +63,20 @@ describe("a TIFF of several pages becomes a PDF of them all", { timeout: 60_000 
     expect(inflateSync(first!.bytes).equals(red)).toBe(true);
   });
 
+  it("what a page leaves open is white, as on paper", async () => {
+    // Half of each page is black, or red; the other half says the same colour, and that none of it is there.
+    const half = (...colour: number[]) => Buffer.from(Array.from({ length: 1200 }, (_, n) => [...colour, n < 600 ? 255 : 0]).flat());
+    const [grey, red] = await pagesOf(await normalizeToPdf(tiffOf([{ width: 40, height: 30, is: half(0) }, { width: 40, height: 30, is: half(200, 10, 20) }])));
+    expect([grey!.colour, red!.colour]).toEqual(["/DeviceGray", "/DeviceRGB"]);
+    expect(inflateSync(grey!.bytes).equals(Buffer.concat([Buffer.alloc(600, 0), Buffer.alloc(600, 255)]))).toBe(true);
+    expect(inflateSync(red!.bytes).equals(Buffer.concat([Buffer.alloc(1800, Buffer.from([200, 10, 20])), Buffer.alloc(1800, 255)]))).toBe(true);
+  });
+
   it("a smaller copy or a mask that stands beside a page is no page, wherever it stands; and no page is lost with it", async () => {
     const shades = async (pictures: TiffPicture[], order?: "MM") =>
       (await pagesOf(await normalizeToPdf(tiffOf(pictures, order)))).map((p) => [inflateSync(p.bytes)[0], ...p.pixels]);
     expect(await shades([page(10), page(10, { ...small, beside: 1 }), page(240)])).toEqual([[10, 850, 1100], [240, 850, 1100]]);
+    expect(await shades([page(10), page(10, { ...small, beside: "the older tag" }), page(240)])).toEqual([[10, 850, 1100], [240, 850, 1100]]);
     expect(await shades([page(10, { ...small, beside: 1 }), page(240)])).toEqual([[240, 850, 1100]]);
     expect(await shades([page(10), page(0, { beside: 4 }), page(240), page(0, { beside: 4 })], "MM")).toEqual([[10, 850, 1100], [240, 850, 1100]]);
     // Every picture says that it stands beside another: all of them, rather than none.
