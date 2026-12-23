@@ -1,5 +1,5 @@
 {
-  "what": "PDF pages and what a viewer shows of each: width and height in points. The website, the API and the Node and Python kits stamp by the same rule; each holds itself to these pages. 'page' is what the page says of itself, 'file' what is written for the whole file.",
+  "what": "PDF pages and what a viewer shows of each: width and height in points. The Node and the Python kit hold themselves to them; ValidPay's website and API stamp by the same rule. A number in braces stands in an object of its own. 'page' is what the page says of itself, 'file' what is written for the whole file.",
   "pages": [
     { "name": "a plain Letter page", "plain": true, "page": "/MediaBox [0 0 612 792]", "seen": [612, 792] },
     { "name": "turned 90", "page": "/MediaBox [0 0 792 612] /Rotate 90", "seen": [612, 792] },
@@ -25,6 +25,16 @@
     { "name": "a crop that is no list", "broken": true, "page": "/MediaBox [0 0 612 792] /CropBox 7", "seen": [612, 792] },
     { "name": "a turn of 45", "broken": true, "page": "/MediaBox [0 0 612 792] /Rotate 45", "seen": [612, 792] },
     { "name": "a turn that is no number", "broken": true, "page": "/MediaBox [0 0 612 792] /Rotate /Upright", "seen": [612, 792] },
-    { "name": "a unit of zero", "broken": true, "page": "/MediaBox [0 0 612 792] /UserUnit 0", "seen": [612, 792] }
+    { "name": "a unit of zero", "broken": true, "page": "/MediaBox [0 0 612 792] /UserUnit 0", "seen": [612, 792] },
+    { "name": "a page that names no sheet", "broken": true, "page": "", "seen": [612, 792] },
+    { "name": "a sheet of three numbers", "broken": true, "page": "/MediaBox [0 0 300]", "seen": [612, 792] },
+    { "name": "boxes whose numbers stand elsewhere in the file", "page": "/MediaBox [{0} {0} {612} {792}] /CropBox [{90} {500} {522} {698}]", "seen": [432, 198] }
+  ],
+  "null": "An entry that is null counts as left out: what the file says for all its pages holds. (pdf.js takes it for a broken one.)",
+  "nulls": [
+    { "name": "a turn", "page": "/MediaBox [0 0 612 792] /Rotate null", "file": "/Rotate 90", "seen": [792, 612] },
+    { "name": "a crop", "page": "/MediaBox [0 0 612 792] /CropBox null", "file": "/CropBox [100 100 400 500]", "seen": [300, 400] },
+    { "name": "a sheet", "page": "/MediaBox null", "file": "/MediaBox [0 0 300 400]", "seen": [300, 400] },
+    { "name": "a unit", "page": "/MediaBox [0 0 612 792] /UserUnit null", "seen": [612, 792] }
   ]
 }
