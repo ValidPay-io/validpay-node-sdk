@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   extractPageObstacles,
+  OBSTACLE_SLICE_MS,
+  OBSTACLE_SLICE_STEPS,
   type PdfJsModuleLike,
   type PdfJsPageLike,
 } from "../src/pdfObstacles.js";
@@ -60,7 +62,7 @@ function fakePage(content: FakePageContent): PdfJsPageLike {
 }
 
 describe("extractPageObstacles — text runs", () => {
-  it("maps a text run to a top-left-origin box (one font-height up, the hanging letters down)", async () => {
+  it("maps a text run to a top-left-origin box (one font-height up from the baseline), and says how far its letters hang", async () => {
     const page = fakePage({
       textItems: [
         // 12pt glyphs at user-space (100, 700), advance width 50.
@@ -73,8 +75,9 @@ describe("extractPageObstacles — text runs", () => {
     // Baseline in top-left space: 792 - 700 = 92; top edge = 92 - 12 = 80.
     expect(boxes[0]!.y).toBeCloseTo(80, 6);
     expect(boxes[0]!.width).toBeCloseTo(50, 6);
+    expect(boxes[0]!.height).toBeCloseTo(12, 6);
     // pdf.js gave no descent for its font: a quarter of the font-height.
-    expect(boxes[0]!.height).toBeCloseTo(12 * 1.25, 6);
+    expect(boxes[0]!.descentPt).toBeCloseTo(3, 6);
   });
 
   it("the letters hang as far as pdf.js measured for the run's font; an unlikely measure is not taken", async () => {
@@ -82,7 +85,8 @@ describe("extractPageObstacles — text runs", () => {
     for (const [descent, hangs] of [[-0.2, 0.2], [-0.9, 0.25], [0.2, 0.25], [NaN, 0.25], [undefined, 0.25]] as const) {
       const page = { ...fakePage({}), getTextContent: async () => ({ items: [run], styles: { f1: { descent } } }) };
       const [box] = await extractPageObstacles(pdfjs, page);
-      expect(box!.height, `${descent}`).toBeCloseTo(12 * (1 + hangs), 6);
+      expect(box!.height, `${descent}`).toBeCloseTo(12, 6);
+      expect(box!.descentPt, `${descent}`).toBeCloseTo(12 * hangs, 6);
     }
   });
 
@@ -94,6 +98,20 @@ describe("extractPageObstacles — text runs", () => {
     clearInterval(beat);
     expect(ticks).toBeGreaterThan(0);
     await expect(extractPageObstacles(pdfjs, fakePage({ textItems: items }), { deadline: Date.now() - 1 })).rejects.toThrow("deadline");
+  });
+
+  it("gives the thread back by its clock, and by its steps when the clock stands still", async () => {
+    const steps = 5 * OBSTACLE_SLICE_STEPS;
+    const items = Array.from({ length: steps }, () => ({ str: "x", transform: [12, 0, 0, 12, 100, 700], width: 6 }));
+    const turnsWith = async (now: () => number) => {
+      const turns: number[] = [];
+      await extractPageObstacles(pdfjs, fakePage({ textItems: items }), { now, onTurn: (n) => turns.push(n) });
+      return turns;
+    };
+    expect(await turnsWith(() => 0)).toEqual(Array(5).fill(OBSTACLE_SLICE_STEPS));
+    // One millisecond at each look, and a look every 256 steps.
+    let t = 0;
+    expect(new Set(await turnsWith(() => t++))).toEqual(new Set([OBSTACLE_SLICE_MS * 256]));
   });
 
   it("skips whitespace-only and malformed runs", async () => {

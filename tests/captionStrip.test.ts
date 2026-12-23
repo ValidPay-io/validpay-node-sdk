@@ -23,7 +23,7 @@ const W = 612;
 const H = 792;
 const FONT = 10;
 const SMALL = 7;
-/** extractPageObstacles boxes a text run as [baseline - font size, baseline + descent]. */
+/** extractPageObstacles boxes a text run as [baseline - font size, baseline], and says beside it how far its letters hang. */
 const baselineForTop = (top: number, size: number) => H - (top + size);
 
 function mockApi() {
@@ -79,7 +79,7 @@ async function lineBox(pdf: Uint8Array): Promise<Box> {
 }
 
 const touching = (a: Box, boxes: Box[]) =>
-  boxes.filter((b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y);
+  boxes.filter((b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height + (b.descentPt ?? 0) && a.y + a.height > b.y);
 
 const CORNERS: SmartPlaceAnchor[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
@@ -116,6 +116,42 @@ describe('sealDocument "auto" on a crowded page: the line keeps off the text', (
     expect(d.anchorTried).toBe("top-right");
     expect(d.captionWhere).toBe("over");
     expect(touching(await lineBox(result.sealedPdf), await inkOf(pdf))).toEqual([]);
+  });
+});
+
+describe("letters that hang (g, p, y) are kept free of the line, and do not move the QR: the website's rule", () => {
+  /** A row of such words across the page, its baseline `gap` pt over a one-inch QR in a bottom corner. */
+  const QR_TOP = H - 18 - 72;
+  async function rowOver(gap: number, footer = false): Promise<Uint8Array> {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([W, H]);
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    for (let x = 20; x < W - 60; x += 50) page.drawText("gjpqy", { x, y: H - (QR_TOP - gap), size: FONT, font });
+    if (footer) for (let x = 20; x < W - 40; x += 30) page.drawText("Lorem", { x, y: baselineForTop(QR_TOP + 72 + 8.1, SMALL), size: SMALL, font });
+    return doc.save();
+  }
+  const without = (ink: Box[]): Box[] => ink.map(({ x, y, width, height }) => ({ x, y, width, height }));
+  const inTheBoxes = (ink: Box[]): Box[] => ink.map(({ x, y, width, height, descentPt }) => ({ x, y, width, height: height + descentPt! }));
+
+  it("they reach into the 8 pt around the QR, and not onto it: the QR stays where it is", async () => {
+    const pdf = await rowOver(9);
+    const ink = await inkOf(pdf);
+    expect(ink.every((b) => b.descentPt! > 2 && b.y + b.height === QR_TOP - 9)).toBe(true);
+    const placed = chooseClearRect(ink, W, H, { captionStrip: true });
+    expect(placed).toMatchObject({ anchorTried: "bottom-right", shrunk: false, fallback: false, captionWhere: "under" });
+    expect(placed).toMatchObject(chooseClearRect(without(ink), W, H));
+    expect(chooseClearRect(inTheBoxes(ink), W, H).anchorTried, "counted there, they would send it to another corner").not.toBe("bottom-right");
+    const { autoPlacement } = await mockApi().sealDocument({ file: pdf, documentType: "invoice", placement: { mode: "auto", qrWidthPt: 72, minWidthPt: 72 } });
+    expect(autoPlacement![0]).toMatchObject({ anchorTried: "bottom-right", y: QR_TOP, widthPt: 72 });
+  });
+
+  it("the line would go into them: it takes another place", async () => {
+    // A footer keeps the line from under the QR; the strip above it is 1 pt under this row's baseline.
+    const strip = 2 + (0.718 + 0.207) * 6;
+    const ink = await inkOf(await rowOver(strip + 1, true));
+    expect(chooseClearRect(without(ink), W, H, { captionStrip: true })).toMatchObject({ anchorTried: "bottom-right", captionWhere: "over" });
+    expect(chooseClearRect(ink, W, H, { captionStrip: true })).toMatchObject({ anchorTried: "top-right", captionWhere: "under", fallback: false });
+    expect(captionSideByInk(ink, W, H, { x: W - 18 - 72, y: QR_TOP, width: 72 })).toBeNull();
   });
 });
 

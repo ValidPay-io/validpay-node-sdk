@@ -64,6 +64,10 @@ export interface Box {
   width: number;
   /** Height, pt (>= 0; 0 = horizontal line). */
   height: number;
+  /** A text run's letters hang this far below the box, pt (pdfObstacles.ts).
+   *  Only the line's strips count it (captionSideByInk); the QR's own
+   *  clearance tests the box as it is, as before. */
+  descentPt?: number;
 }
 
 /** The four page corners a placement can prefer. */
@@ -214,11 +218,18 @@ export function captionSideByInk(
   qr: { x: number; y: number; width: number },
 ): "under" | "over" | null {
   const { under, over } = captionStrips(qr.x, qr.y, qr.width);
-  const clear = (s: Box) =>
-    !obstacles.some((b) => isFiniteBox(b) && strictlyOverlaps(s.x, s.y, s.width, s.height, b));
+  // The line's strips count a run's hanging letters too.
+  const inked = obstacles.filter(isFiniteBox).map(withDescent);
+  const clear = (s: Box) => !inked.some((b) => strictlyOverlaps(s.x, s.y, s.width, s.height, b));
   if (under.y + under.height <= pageHeightPt - CAPTION_GAP_PT && clear(under)) return "under";
   if (over.y >= CAPTION_GAP_PT && clear(over)) return "over";
   return null;
+}
+
+/** A box with its hanging letters, when it says it has any (a finite, positive descentPt). */
+function withDescent(b: Box): Box {
+  const d = b.descentPt;
+  return typeof d === "number" && Number.isFinite(d) && d > 0 ? { x: b.x, y: b.y, width: b.width, height: b.height + d } : b;
 }
 
 /** Top-left corner of the candidate rect for a position at a given width. */

@@ -17,11 +17,15 @@
  * What is covered (best-effort by design):
  *   - TEXT: every non-whitespace run from getTextContent, one box per run
  *     (baseline + one font-height of ascent — the same approximation the
- *     wizard's click-to-fill layer uses — and the font's descent below the
- *     baseline, so letters that hang (g, j, p, q, y) are ink too: pdf.js's
- *     own measure of the run's font, 0.25 of the font-height when it gives
- *     none. Dec 22, Command's read of the caption strip: a line placed just
- *     above a QR could nick about 2 pt of hanging letters.)
+ *     wizard's click-to-fill layer uses). Each run also tells, as
+ *     `descentPt`, how far its letters hang below the baseline (g, j, p, q,
+ *     y): pdf.js's own measure of the run's font, 0.25 of the font-height
+ *     when it gives none. Only the line's strips beside a QR count it
+ *     (smartPlace.ts captionSideByInk: a line placed just above a QR could
+ *     nick about 2 pt of hanging letters, Command's read of the caption
+ *     strip, Dec 22); the QR's own clearance does not, exactly as before
+ *     (the second read of the strip, S-1: the boxes themselves stay as
+ *     live has them).
  *   - IMAGES: paintImageXObject / paintInlineImageXObject /
  *     paintJpegXObject / paintImageMaskXObject / paintSolidColorImageMask
  *     from getOperatorList — the CTM-transformed unit square's bounding
@@ -45,6 +49,9 @@ export interface ObstacleBox {
   y: number;
   width: number;
   height: number;
+  /** A text run's letters hang this far below the box (its baseline), pt:
+   *  counted by the line's strips only (smartPlace.ts captionSideByInk). */
+  descentPt?: number;
 }
 
 /** Structural slice of a pdf.js module (browser or legacy Node build). */
@@ -64,6 +71,8 @@ export interface PdfJsPageLike {
   };
   getTextContent(): Promise<{ items: unknown[]; styles?: unknown }>;
   getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[] }>;
+  /** pdf.js frees what it decoded for the page (its pictures among them). */
+  cleanup?(): unknown;
 }
 
 /** Fraction of the page area at/above which a box is background, not an
@@ -179,17 +188,45 @@ export class ObstacleReadPastDeadline extends Error {
 }
 
 /** How long the walk over a page's text and drawing goes on before it gives the thread back, ms. */
-const SLICE_MS = 8;
+export const OBSTACLE_SLICE_MS = 8;
+/**
+ * The most steps (text runs and drawing operators) the walk takes between two
+ * turns it gives the thread when its clock has NOT moved since the slice
+ * began (a frozen or a coarse clock): about OBSTACLE_SLICE_MS of walking on
+ * the yard server (300,000 operators in 149 ms there). A clock that moves
+ * ends the slice by time alone: on a fast machine the steps would otherwise
+ * end slices far sooner than the clock, and each turn waits on a
+ * setTimeout(0), which browsers stretch to about 4 ms once nested, so a page
+ * of millions of operators would spend its budget on turns (the narrow read
+ * of 72535da). With a frozen clock the steps still give the thread back, so a
+ * test can prove the turns by the walk's own work, which no busy machine
+ * changes (the yard server's run webq48).
+ */
+export const OBSTACLE_SLICE_STEPS = 16_384;
+
+/** extractPageObstacles' options. */
+export interface ObstacleReadOptions {
+  /** A Date.now() time: past it, the walk stops with ObstacleReadPastDeadline at its next turn. */
+  deadline?: number;
+  /** The walk's clock, for tests: its slices and its deadline both (by default
+   *  the slices go by performance.now, fine enough that a slice of cheap steps
+   *  still sees it move, and the deadline by Date.now). */
+  now?: () => number;
+  /** Told at each turn the walk gives the thread, before it gives it, the steps walked since the last turn: for tests. */
+  onTurn?: (steps: number) => void;
+}
 
 /**
  * Extract the obstacle boxes of ONE pdf.js page, in top-left-origin points
  * of the scale-1 viewport — ready for smartPlace's chooseClearRect.
  *
  * The walk over the page's text runs and drawing operators gives the thread
- * back about every SLICE_MS (a big map's operator list would otherwise hold a
- * browser tab, or a server's loop, for the whole walk: Command's read of the
- * caption strip, Dec 22). With `deadline` (a Date.now() time) it stops with
- * ObstacleReadPastDeadline once the deadline has passed.
+ * back after OBSTACLE_SLICE_MS by its clock (looked at every 256 steps) or
+ * OBSTACLE_SLICE_STEPS steps, whichever comes first (a big map's operator list
+ * would otherwise hold a browser tab, or a server's loop, for the whole walk:
+ * Command's read of the caption strip, Dec 22). With `deadline` (a Date.now()
+ * time) it stops with ObstacleReadPastDeadline at its first turn past the
+ * deadline.
  *
  * Never throws for content it cannot interpret (that content is simply not
  * an obstacle); rejects only if pdf.js itself fails to read the page, or the
@@ -198,16 +235,28 @@ const SLICE_MS = 8;
 export async function extractPageObstacles(
   pdfjs: PdfJsModuleLike,
   page: PdfJsPageLike,
-  options: { deadline?: number } = {},
+  options: ObstacleReadOptions = {},
 ): Promise<ObstacleBox[]> {
-  let sliceStart = Date.now();
-  /** Whether this slice has run its time (looked at every 256 steps). */
-  const due = (step: number): boolean => (step & 255) === 255 && Date.now() - sliceStart >= SLICE_MS;
+  const now = options.now ?? (() => performance.now());
+  const deadlineNow = options.now ?? Date.now;
+  let sliceStart = now();
+  /** Steps walked since the last turn. */
+  let sinceTurn = 0;
+  /** Whether this slice has run its time (the clock looked at every 256 steps), or its steps while the clock stood still. */
+  const due = (): boolean => {
+    sinceTurn += 1;
+    if ((sinceTurn & 255) !== 0) return false;
+    const ran = now() - sliceStart;
+    if (ran >= OBSTACLE_SLICE_MS) return true;
+    return sinceTurn >= OBSTACLE_SLICE_STEPS && ran <= 0;
+  };
   /** Gives the thread back; past the deadline, stops. */
   const giveBack = async (): Promise<void> => {
+    options.onTurn?.(sinceTurn);
+    sinceTurn = 0;
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    if (options.deadline !== undefined && Date.now() > options.deadline) throw new ObstacleReadPastDeadline();
-    sliceStart = Date.now();
+    if (options.deadline !== undefined && deadlineNow() > options.deadline) throw new ObstacleReadPastDeadline();
+    sliceStart = now();
   };
   const viewport = page.getViewport({ scale: 1 });
   const pageW = viewport.width;
@@ -223,7 +272,7 @@ export async function extractPageObstacles(
   // ── Text runs (viewport transform → top-left-origin pt directly) ────────
   const textContent = await page.getTextContent();
   for (let t = 0; t < textContent.items.length; t++) {
-    if (due(t)) await giveBack();
+    if (due()) await giveBack();
     const item = textContent.items[t];
     const run = item as {
       str?: unknown;
@@ -241,11 +290,13 @@ export async function extractPageObstacles(
     push({
       x: tx[4] ?? 0,
       // tx[5] is the BASELINE y in viewport space; approximate the top
-      // edge with one font-height of ascent (same as the wizard overlay),
-      // and the bottom edge with the font's descent below the baseline.
+      // edge with one font-height of ascent (same as the wizard overlay);
+      // the box ends at the baseline, as live, and its hanging letters
+      // reach descentPt further (the line's strips count them).
       y: (tx[5] ?? 0) - fontHeight,
       width: run.width,
-      height: fontHeight * (1 + descentOf(textContent.styles, run.fontName)),
+      height: fontHeight,
+      descentPt: fontHeight * descentOf(textContent.styles, run.fontName),
     });
   }
 
@@ -285,7 +336,7 @@ export async function extractPageObstacles(
   let ctm: ArrayLike<number> = IDENTITY;
   const stack: Array<ArrayLike<number>> = [];
   for (let i = 0; i < opList.fnArray.length; i++) {
-    if (due(i)) await giveBack();
+    if (due()) await giveBack();
     const fn = opList.fnArray[i];
     const args = opList.argsArray[i];
     if (fn === undefined) continue;
