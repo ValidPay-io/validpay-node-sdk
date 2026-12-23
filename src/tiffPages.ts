@@ -19,7 +19,8 @@ import { ValidPayError } from "./types.js";
 /** The most pages of a file. */
 export const TIFF_MAX_PAGES = 1_000;
 /** The most pixels of one page, and of all pages of a file together: 59 Letter pages scanned
- *  at 300 dpi. One page at a time is in memory, so what the second bounds is the time. */
+ *  at 300 dpi. One page at a time is in memory, so what the second bounds is the time. (A dot
+ *  of more than four bytes counts as more than one: see `weight`.) */
 export const TIFF_PAGE_MAX_PIXELS = 100_000_000;
 export const TIFF_ALL_PAGES_MAX_PIXELS = 500_000_000;
 /** The most entries of all headers of a file together. A page has some 20. */
@@ -30,14 +31,18 @@ export const TIFF_ALL_PAGES_MAX_STRIPS = 1_000_000;
 /** The most bytes of what is written here for all pages together: a file may name the same
  *  bytes for many of them. */
 export const TIFF_ALL_PAGES_MAX_BYTES = 1024 ** 3;
+/** The most bytes of a page's colour profile (those of printing presses have up to some 3 MB). */
+export const TIFF_PROFILE_MAX_BYTES = 4 * 1024 ** 2;
+/** The most bytes of the tables that the strips of a page in JPEG share: one part of a JPEG has no more. */
+export const TIFF_JPEG_TABLES_MAX_BYTES = 64 * 1024;
 /** The most bytes of the PDF: the API takes a commit of 40 MB, with the file in base64 in it. */
 export const TIFF_MAX_PDF_BYTES = 28 * 1024 * 1024;
 export const tiffTooLarge = () =>
   new ValidPayError(
     "unsupported_file_type",
-    "This TIFF is too large: at most 1,000 pages, 100 million pixels a page, 500 million pixels in all, 28 MB as a PDF, " +
-      "and no page more than 50 times as long as it is wide. Scan it at a lower resolution or in black and white, or " +
-      "split it into smaller files.",
+    "This TIFF is too large: at most 1,000 pages, 100 million pixels a page and 500 million in all (fewer at 16 bits " +
+      "per channel), 28 MB as a PDF, and no page more than 50 times as long as it is wide. Scan it at a lower " +
+      "resolution or in black and white, or split it into smaller files.",
   );
 
 /** What this asks of sharp. */
@@ -50,6 +55,8 @@ interface SharpPicture {
   flatten(options: { background: string }): SharpPicture;
   removeAlpha(): SharpPicture;
   toColourspace(space: string): SharpPicture;
+  keepIccProfile(): SharpPicture;
+  tiff(options: { compression: "none" }): SharpPicture;
   raw(options: { depth: "uchar" }): SharpPicture;
   png(): SharpPicture;
   toBuffer(): Promise<Buffer>;
@@ -93,6 +100,8 @@ interface TiffPage extends Size {
   grey: boolean;
   /** A channel beside its colours says how much of the page it covers. */
   covers: boolean;
+  /** Shades or colours of 16 bits, and a colour profile says what they mean. (For four inks sharp goes by it as it should.) */
+  deep: boolean;
   /** What is across in the file is down when it is seen. */
   onItsSide: boolean;
   /** As the picture is stored. Null when the file states none that is usable. */
@@ -101,8 +110,8 @@ interface TiffPage extends Size {
   alone: () => Buffer;
 }
 
-/** What programs write as the resolution when nobody gave one: 72 or 96 to the inch. */
-const NOBODY_SAID = 96;
+/** What programs write as the resolution when nobody gave one: 72 or 96 to the inch (96.012, by the metre of a PNG). */
+const nobodySaid = (dpi: number): boolean => [72, 96].some((usual) => Math.abs(dpi - usual) < 0.5);
 
 const BYTE = 1, SHORT = 3, LONG = 4, RATIONAL = 5, UNDEFINED = 7, IFD = 13;
 /** How many bytes a value has, by its type. */
@@ -192,10 +201,11 @@ class Header implements Size {
     if (said && said.many !== 1) refuse(`how many ${tag} has`);
     return said && (said.type === RATIONAL ? [this.file.number(said.at, 4), this.file.number(said.at + 4, 4)] : [this.file.number(said.at, BYTES[said.type]!), 1]);
   }
-  /** Bytes that say something of their own: a colour profile. */
-  raw(tag: number): Buffer | undefined {
+  /** Bytes that say something of their own, which others read (a colour profile): not without a bound. */
+  raw(tag: number, atMost: number): Buffer | undefined {
     const said = this.values(tag, [BYTE, UNDEFINED]);
     if (said && (said.many === 0 || said.at + said.many > this.file.bytes.length)) refuse(`${tag} is not in the file`);
+    if (said && said.many > atMost) refuse(`${tag} is too long`);
     return said && this.file.bytes.subarray(said.at, said.at + said.many);
   }
   /** Where the headers of further pictures under this one begin (330), one after the other. */
@@ -237,9 +247,10 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
   const channels = header.one(277, 1);
   const kind = COLOURS[colours] ?? refuse(`colours ${colours}`);
   // Beside its colours at most two channels more. Each says what it is (338): 1 or 2, how much of
-  // the page is covered; 0, something else. (Of a cover and something else sharp takes the wrong one.)
+  // the page is covered; 0, something else. (Of a cover and something else sharp takes the wrong one.
+  // And of more than five channels in all it takes none.)
   const further = channels - kind.channels;
-  if (further < 0 || further > 2) refuse(`${channels} channels`);
+  if (further < 0 || further > 2 || channels > 5) refuse(`${channels} channels`);
   const beside = header.whole(338, further) ?? [];
   const covers = beside.some((what) => what === 1 || what === 2);
   if (beside.length !== further || beside.some((what) => what > 2) || (covers && further > 1)) refuse("its further channels");
@@ -258,8 +269,11 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
     (packing === JPEG ? !(bits === 8 && [1, 2, 6].includes(colours) && further === 0 && planes === 1) : colours === 6)
   ) refuse(`packing ${packing}`);
   const fill = header.one(266, 1); // Whether a byte's first dot is its highest bit, or its lowest.
-  const turn = header.one(274, 1);
-  if (![1, 2].includes(fill) || turn < 1 || turn > 8) refuse("how it is to be seen");
+  // How it is to be turned, 1 (not at all) to 8. Some programs of scanners write 0, which is none of
+  // them. libtiff sets that aside, and viewers show the page as it is stored: so it is taken here,
+  // and written as 1. (sharp would refuse the file for the 0.)
+  const turn = header.one(274, 1) || 1;
+  if (![1, 2].includes(fill) || turn > 8) refuse("how it is to be seen");
 
   // Its strips, or its tiles, which reach over its right and its lower edge.
   const tiled = [322, 323, 324, 325].some((tag) => header.has(tag));
@@ -267,8 +281,10 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
   if (across < 1 || down < 1 || (tiled && (across % 16 !== 0 || down % 16 !== 0 || header.has(273)))) refuse("its strips");
   const [columns, rows] = [Math.ceil(width / across), Math.ceil(height / down)];
   const pixels = tiled ? columns * across * rows * down : width * height;
-  if (pixels > TIFF_PAGE_MAX_PIXELS) throw tiffTooLarge();
-  file.take("pixels", pixels);
+  // Up to four bytes a dot counts as one; one of more, as 16 bits a colour have, as so much more.
+  const weight = Math.ceil(pixels * Math.max(1, (channels * bits) / 32));
+  if (weight > TIFF_PAGE_MAX_PIXELS) throw tiffTooLarge();
+  file.take("pixels", weight);
   const strips = columns * rows * (planes === 2 ? channels : 1);
   file.take("strips", strips);
   const places = header.whole(tiled ? 324 : 273, strips) ?? refuse("where its strips are");
@@ -282,8 +298,8 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
     return said ? [[tag, RATIONAL, said]] : [];
   };
   const number = (tag: number, type: number): Field[] => (header.has(tag) ? [[tag, type, [header.one(tag)]]] : []);
-  const raw = (tag: number): Field[] => {
-    const said = header.raw(tag);
+  const raw = (tag: number, atMost: number): Field[] => {
+    const said = header.raw(tag, atMost);
     return said ? [[tag, UNDEFINED, said]] : [];
   };
   const fields: Field[] = [
@@ -302,9 +318,9 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
     ...(colours === 3 ? ([[320, SHORT, header.whole(320, 3 * 2 ** bits) ?? refuse("the colours that it lists")]] as Field[]) : []),
     ...(packing === 3 ? number(292, LONG) : packing === 4 ? number(293, LONG) : []),
     ...(packing === LZW || DEFLATE.includes(packing) ? number(317, SHORT) : []),
-    ...(packing === JPEG ? raw(347) : []),
+    ...(packing === JPEG ? raw(347, TIFF_JPEG_TABLES_MAX_BYTES) : []),
     ...(colours === 6 && header.has(530) ? ([[530, SHORT, header.whole(530, 2)!]] as Field[]) : []),
-    ...raw(34675), // Its colour profile: sharp goes by it.
+    ...raw(34675, TIFF_PROFILE_MAX_BYTES), // Its colour profile.
     ...resolution(282),
     ...resolution(283),
     ...number(296, SHORT),
@@ -324,11 +340,12 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
     height,
     grey: colours < 2,
     covers,
+    deep: bits === 16 && colours !== 5 && header.has(34675),
     onItsSide: turn >= 5,
     // (A fax has half as many lines down as dots across, 204 x 98. More than three times
     // apart is a mistake in the file, and would draw the page out of its shape.)
     resolution:
-      dotsAcross > NOBODY_SAID && dotsAcross < Infinity
+      dotsAcross >= 72 && dotsAcross < Infinity && !nobodySaid(dotsAcross)
         ? { across: dotsAcross, down: dotsDown > dotsAcross / 3 && dotsDown < dotsAcross * 3 ? dotsDown : dotsAcross }
         : null,
     alone: () => written(file, fields, tiled ? 324 : 273, places, lengths),
@@ -422,23 +439,45 @@ export async function tiffAsPdf(
     return { ...page, seen, size: pageSize({ ...seen, printed }) };
   });
   const pdf = await pdfLib.PDFDocument.create();
-  let left = TIFF_MAX_PDF_BYTES;
-  for (const page of pages) left -= await addPage(sharp, pdfLib, pdf, page, left);
+  const within = (length: number) => {
+    if (length > TIFF_MAX_PDF_BYTES) throw tiffTooLarge();
+  };
+  let taken = 0;
+  for (const page of pages) taken += await addPage(sharp, pdfLib, pdf, page, (length) => within(taken + length));
   const whole = await pdf.save();
-  if (whole.length > TIFF_MAX_PDF_BYTES) throw tiffTooLarge();
+  within(whole.length);
   return whole;
 }
 
-/** The pixels packed as they are. Refused as soon as that takes more than `atMost` bytes. */
-async function packed(pixels: Buffer, atMost: number): Promise<Buffer> {
+/** How strongly the pixels are packed, 1 to 9. Of a scan's noise 4 leaves some 3% more than the usual 6, in a
+ *  third of the time (measured). */
+const LEVEL = 4;
+
+/** The pixels packed as they are. `within` is asked with every part whether the file is still in its limits. */
+async function packed(pixels: Buffer, within: (length: number) => void): Promise<Buffer> {
   const parts: Buffer[] = [];
   let length = 0;
-  for await (const part of createDeflate().end(pixels) as AsyncIterable<Buffer>) {
+  for await (const part of createDeflate({ level: LEVEL }).end(pixels) as AsyncIterable<Buffer>) {
     length += part.length;
-    if (length > atMost) throw tiffTooLarge();
+    within(length);
     parts.push(part);
   }
   return Buffer.concat(parts);
+}
+
+/** Of a page that is black and white alone, as most scans in an office are: eight dots to a byte,
+ *  each line from a new byte on. Null when there is a shade in it. */
+function inBits(dots: Buffer, { width, height }: Size): Buffer | null {
+  const line = Math.ceil(width / 8);
+  const bits = Buffer.alloc(line * height);
+  for (let y = 0, at = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, at++) {
+      const dot = dots[at]!;
+      if (dot !== 0 && dot !== 255) return null;
+      bits[y * line + (x >> 3)] |= (dot & 128) >> (x & 7);
+    }
+  }
+  return bits;
 }
 
 /** One more page of this size, and the picture over the whole of it. Gives the bytes it took. */
@@ -446,18 +485,23 @@ async function addPage(
   sharp: SharpForPages,
   pdfLib: PdfLibForPages,
   pdf: PdfOfPages,
-  { alone, grey, covers, seen, size }: TiffPage & { seen: Size; size: Size },
-  atMost: number,
+  { alone, grey, covers, deep, seen, size }: TiffPage & { seen: Size; size: Size },
+  within: (length: number) => void,
 ): Promise<number> {
-  const upright = sharp(alone(), { limitInputPixels: TIFF_PAGE_MAX_PIXELS }).rotate(); // As the file says it is to be seen (tag 274): a page that was fed in sideways.
-  // What it leaves open is white, as on paper. (Any other channel beside its colours is left away.)
-  const { data, info } = await (covers ? upright.flatten({ background: "white" }) : upright.removeAlpha())
-    .toColourspace(grey ? "b-w" : "srgb")
-    .raw({ depth: "uchar" })
-    .toBuffer({ resolveWithObject: true });
+  const plain = (tiff: Buffer) => {
+    // As the file says it is to be seen (tag 274): a page that was fed in sideways.
+    const upright = sharp(tiff, { limitInputPixels: TIFF_PAGE_MAX_PIXELS }).rotate();
+    // What it leaves open is white, as on paper. (Any other channel beside its colours is left away.)
+    return (covers ? upright.flatten({ background: "white" }) : upright.removeAlpha()).toColourspace(grey ? "b-w" : "srgb");
+  };
+  // sharp goes by a page's colour profile, but not as it should when the numbers have 16 bits: of colours it
+  // gives those of another screen (P3), and red comes out paler; of shades it does not look at it. So to 8 bits first.
+  const picture = plain(deep ? await plain(alone()).keepIccProfile().tiff({ compression: "none" }).toBuffer() : alone());
+  const { data, info } = await picture.raw({ depth: "uchar" }).toBuffer({ resolveWithObject: true });
   if (info.width !== seen.width || info.height !== seen.height || info.channels !== (grey ? 1 : 3)) refuse("a page is not what its header says");
   const page = pdf.addPage([size.width, size.height]);
-  const pixels = await packed(data, atMost);
+  const bits = grey ? inBits(data, seen) : null; // Nothing is lost by it, and an eighth is left to pack.
+  const pixels = await packed(bits ?? data, within);
   // (Not embedPng: pdf-lib decodes and packs it in JavaScript, seconds a page.)
   const image = pdf.context.stream(pixels, {
     Type: "XObject",
@@ -465,7 +509,7 @@ async function addPage(
     Width: seen.width,
     Height: seen.height,
     ColorSpace: grey ? "DeviceGray" : "DeviceRGB",
-    BitsPerComponent: 8,
+    BitsPerComponent: bits ? 1 : 8,
     Filter: "FlateDecode",
   });
   const name = page.node.newXObject("Page", pdf.context.register(image));
