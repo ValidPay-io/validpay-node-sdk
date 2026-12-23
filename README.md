@@ -64,8 +64,8 @@ against the ValidPay API so the QR is stamped INTO the document **before** it
 is encrypted — the sealed artifact and the distributed artifact are the same
 file. A PDF is sealed directly; an **image** (PNG, JPEG, WebP, TIFF, GIF) is
 normalized in memory into a single-page PDF first, then sealed as a normal PDF
-(a TIFF of several pages into a PDF of all its pages). What you hand out is that
-PDF, `result.sealedPdf`: the image it was made from does not verify.
+(a TIFF into a PDF of all its pages, each at its printed size). What you hand out
+is that PDF, `result.sealedPdf`: the image it was made from does not verify.
 Any **other file** (Word, Excel, PowerPoint, arbitrary binary) is sealed in
 **sidecar** mode: the original is encrypted as-is and a separate **certificate
 PDF** carries the verify QR — `result.sealMode` is `"sidecar"`, the certificate
@@ -206,7 +206,7 @@ Coordinates read the way you think about a page, and are identical to what the *
 | `units`  | `pt` (1/72in) \| `mm` \| `in` | `pt` |
 | `page`   | 1-based page number | `1` |
 
-`{ anchor: "bottom-right", x: 36, y: 36, width: 90 }` sits 36pt in from the bottom and right edges — and stays bottom-right on any page size. The page is the page as a viewer shows it: its crop and its turn count. Keep the QR **≥ ~72pt (1in)** so it scans reliably once printed; `embedQr` warns below that and throws if the placement runs off the page.
+`{ anchor: "bottom-right", x: 36, y: 36, width: 90 }` sits 36pt in from the bottom and right edges — and stays bottom-right on any page size. Coordinates refer to the page as a viewer shows it, after cropping and rotation. Keep the QR **≥ ~72pt (1in)** so it scans reliably once printed; `embedQr` warns below that and throws if the placement runs off the page.
 
 Under the QR goes one line, `verify.keyhalve.com`, in the QR's color. It takes about 10pt under a 1in QR and 16pt under a 2in one: keep that strip of the page clear. When the QR sits too low for it, the line goes just above the QR.
 

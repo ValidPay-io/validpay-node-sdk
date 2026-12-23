@@ -213,8 +213,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   STAMPED bytes, commitment v2 over the ciphertext, commit against the held
   draft. Returns `{ sealedPdf, intentId, qrMac, verifyUrl, certificateUrl,
   verificationUrl }`. Requires an account-linked API key with `intent:create`
-  and the optional peer deps `pdf-lib` + `qrcode`. PDF input only in v0.2
-  (non-PDF throws `unsupported_file_type`).
+  and the optional peer deps `pdf-lib` + `qrcode`. An image (PNG,
+  JPEG, WebP, TIFF, GIF) is made into a PDF first, a TIFF into a PDF of all its
+  pages, each at its printed size. Any other file is sealed as it is, with a
+  certificate PDF that carries the QR.
   Commit failures carry `details.reservation_id` / `details.qr_mac` (the
   draft stays held server-side, 24 h TTL, fail-closed); network-shaped commit
   failures are retried once automatically, and a retry answered
@@ -228,22 +230,11 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **A cropped or turned PDF page.** `embedQr()` and `sealDocument()` put the QR
-  and its line where a viewer shows them, upright, on the part of the page that
-  is shown (`/CropBox`, `/Rotate`, `/UserUnit`). Until now the place was taken
-  from the whole sheet: on such a page the QR could stand outside the part that
-  is shown, on its side or in another corner, and `placement: "auto"` could
-  fail. `readPdfPageSizes()` gives the sizes as shown.
-- **A placement that is off its page** is refused before `sealDocument()`
-  reserves an identity, not after.
-- **A TIFF of several pages is sealed with all its pages.** Until now
-  `sealDocument()` made a PDF of the first page alone, without a word. What you
-  hold then, `result.sealedPdf`, is a PDF made from the TIFF, every page in its
-  order; the TIFF itself does not verify. A page that cannot be read refuses the
-  whole file, and so does a TIFF of more than 100 million pixels a page or
-  500 million over all its pages.
-- The refusal of a file that cannot be read as a PDF no longer says to convert
-  Word and Excel files first: `sealDocument()` seals them as they are.
+- **Cropped and rotated PDF pages.** `embedQr()` places the QR on the page as a
+  viewer shows it (`/CropBox`, `/Rotate`, `/UserUnit`), upright. Until now the
+  place was taken from the whole sheet: on such a page the QR could land outside
+  the visible part, sideways or in another corner.
+- A QR flush with the page's edge is no longer refused for a rounding error.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates
   `GET /v1/piece/{id}` behind it. `verifyIntent` now accepts the value as an
