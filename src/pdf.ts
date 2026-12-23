@@ -350,7 +350,7 @@ export async function embedQr(
   return doc.save();
 }
 
-/** A millionth of a point: pdf.js and pdf-lib may differ in a page's last digit. */
+/** A millionth of a point, for a sum's last digit: 26 mm flush with the top of an A4 page came out 1e-13 pt over it. */
 const LAST_DIGIT_PT = 1e-6;
 
 /**
