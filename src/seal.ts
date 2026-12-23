@@ -4,7 +4,8 @@
  * `client.sealDocument({ file, documentType, fields })`: a PDF OR an image
  * goes in, the sealed+stamped PDF comes out. One artifact — the file you
  * distribute IS the file that verifies. An image is first normalized in memory
- * into a single-page PDF (its one page IS the image; see imageInput.ts), so the
+ * into a single-page PDF (its one page IS the image; see imageInput.ts; a TIFF of
+ * several pages into a PDF of them all), so the
  * whole orchestration below is byte-for-byte the PDF path and verify/KeyHalve
  * need zero changes. Orchestrates the API's reserve→commit pair
  * (ValidPay-API #145, `POST /v1/intent/reserve` + `POST /v1/intent/commit`)
@@ -149,7 +150,7 @@ export interface SealDocumentParams {
    *    • PDF → sealed directly (QR stamped in).
    *    • image ({@link SUPPORTED_TYPES_LABEL} minus PDF) → normalized in memory
    *      into a single-page PDF, then sealed as a normal PDF (WebP/TIFF/GIF need
-   *      the optional `sharp` peer).
+   *      the optional `sharp` peer). A TIFF of several pages: a PDF of all of them.
    *    • anything else (Word/Excel/PowerPoint, arbitrary binary) → SIDECAR: the
    *      original is encrypted as-is and a certificate PDF carries the QR (see
    *      {@link SealDocumentResult.sealMode}). No conversion, no rejection.

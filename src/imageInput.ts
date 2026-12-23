@@ -1,11 +1,12 @@
 /**
- * Image → single-page PDF normalization for the seal pipeline.
+ * Image → PDF normalization for the seal pipeline.
  *
  * The seal pipeline (reserve → smart-place/branded-QR stamp → encrypt → commit)
  * runs on a PDF. To lift the "PDF-only" limit WITHOUT touching verify /
  * KeyHalve / the ceremony, an IMAGE input is first normalized IN MEMORY into a
- * single-page PDF whose one page IS the image; the existing pipeline then runs
- * unchanged, so the sealed artifact is a normal sealed PDF.
+ * single-page PDF whose one page IS the image (a TIFF of several pages into a PDF
+ * of them all: tiffPages.ts); the existing pipeline then runs unchanged, so the
+ * sealed artifact is a normal sealed PDF.
  *
  * Detection is by MAGIC BYTES, never the filename — a `.pdf` that is really a
  * PNG, or a `.jpg` that is really a PDF, is handled by its true bytes.
@@ -24,6 +25,7 @@
  * files, no filesystem writes — the transit-only guarantee holds.
  */
 
+import { tiffPagesAsPdf, type PdfLibForPages, type SharpForPages } from "./tiffPages.js";
 import { ValidPayError } from "./types.js";
 
 /** What the magic bytes say the input actually is. */
@@ -183,18 +185,12 @@ function unsupported(type: DetectedInputType): ValidPayError {
   );
 }
 
-interface SharpLike {
-  (input: Uint8Array, opts?: { animated?: boolean }): {
-    png(): { toBuffer(): Promise<Buffer> };
-  };
-}
-
 /** Lazily load the OPTIONAL `sharp` peer. Absent (or a browser bundle) → a
  *  clear degrade error for the caller, never a crash. */
-async function loadSharp(type: DetectedInputType): Promise<SharpLike> {
+async function loadSharp(type: DetectedInputType): Promise<SharpForPages> {
   try {
-    const mod = (await import("sharp")) as unknown as { default?: SharpLike } & SharpLike;
-    return (mod.default ?? mod) as SharpLike;
+    const mod = (await import("sharp")) as unknown as { default?: SharpForPages } & SharpForPages;
+    return (mod.default ?? mod) as SharpForPages;
   } catch (cause) {
     throw new ValidPayError(
       "missing_dependency",
@@ -226,9 +222,9 @@ interface PdfImageLike {
 }
 
 /** Lazily load pdf-lib (an existing optional peer of this SDK). */
-async function loadPdfLib(): Promise<PdfLibLike> {
+async function loadPdfLib(): Promise<PdfLibLike & PdfLibForPages> {
   try {
-    return (await import("pdf-lib")) as unknown as PdfLibLike;
+    return (await import("pdf-lib")) as unknown as PdfLibLike & PdfLibForPages;
   } catch (cause) {
     throw new ValidPayError(
       "missing_dependency",
@@ -256,6 +252,16 @@ export function pageSizeForImage(pxWidth: number, pxHeight: number): { width: nu
   return { width: w * scale, height: h * scale };
 }
 
+/** An image whose bytes cannot be read. */
+function undecodable(format: "png" | "jpeg" | "tiff", cause: unknown): ValidPayError {
+  return new ValidPayError(
+    "unsupported_file_type",
+    `The ${format.toUpperCase()} image could not be decoded — it may be corrupt or use an ` +
+      `unsupported variant. Re-export it as a standard PNG or JPEG.`,
+    { cause },
+  );
+}
+
 /** Embed a PNG/JPEG buffer as a single full-bleed page and return PDF bytes. */
 async function embedImageAsPdf(
   bytes: Uint8Array,
@@ -280,12 +286,7 @@ async function embedImageAsPdf(
       page2.drawImage(rescued, { x: 0, y: 0, width: size2.width, height: size2.height });
       return doc2.save();
     } catch {
-      throw new ValidPayError(
-        "unsupported_file_type",
-        `The ${format.toUpperCase()} image could not be decoded — it may be corrupt or use an ` +
-          `unsupported variant. Re-export it as a standard PNG or JPEG.`,
-        { cause },
-      );
+      throw undecodable(format, cause);
     }
   }
   const size = pageSizeForImage(img.width, img.height);
@@ -300,7 +301,7 @@ async function embedImageAsPdf(
  *   - PDF → returned unchanged (byte-identical) so the existing path is untouched.
  *   - PNG / JPEG → embedded as a single full-bleed page via pdf-lib (no extra dep).
  *   - WebP / TIFF / GIF(first frame) → transcoded to PNG via the optional `sharp`
- *     peer, then embedded.
+ *     peer, then embedded. A TIFF of several pages: a PDF of all of them.
  *   - HEIC/HEIF, Office documents, anything unrecognized → a clear
  *     `unsupported_file_type` (or `missing_dependency`) ValidPayError.
  *
@@ -317,8 +318,14 @@ export async function normalizeToPdf(bytes: Uint8Array): Promise<Uint8Array> {
   }
   if (SHARP_IMAGE_TYPES.has(type)) {
     const sharp = await loadSharp(type);
-    // `animated: false` keeps only the first frame of a GIF; TIFF reads its
-    // first page. All in memory — Buffer in, Buffer out.
+    if (type === "tiff") {
+      const whole = await tiffPagesAsPdf(bytes, sharp, await loadPdfLib(), pageSizeForImage).catch((cause: unknown) => {
+        throw cause instanceof ValidPayError ? cause : undecodable("tiff", cause);
+      });
+      if (whole) return whole;
+    }
+    // `animated: false` keeps only the first frame of a GIF. All in memory —
+    // Buffer in, Buffer out.
     const png = new Uint8Array(await sharp(bytes, { animated: false }).png().toBuffer());
     return embedImageAsPdf(png, "png");
   }

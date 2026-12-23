@@ -63,7 +63,9 @@ File in, sealed+stamped PDF out. `sealDocument` runs the reserve→commit flow
 against the ValidPay API so the QR is stamped INTO the document **before** it
 is encrypted — the sealed artifact and the distributed artifact are the same
 file. A PDF is sealed directly; an **image** (PNG, JPEG, WebP, TIFF, GIF) is
-normalized in memory into a single-page PDF first, then sealed as a normal PDF.
+normalized in memory into a single-page PDF first, then sealed as a normal PDF
+(a TIFF of several pages into a PDF of all its pages). What you hand out is that
+PDF, `result.sealedPdf`: the image it was made from does not verify.
 Any **other file** (Word, Excel, PowerPoint, arbitrary binary) is sealed in
 **sidecar** mode: the original is encrypted as-is and a separate **certificate
 PDF** carries the verify QR — `result.sealMode` is `"sidecar"`, the certificate
