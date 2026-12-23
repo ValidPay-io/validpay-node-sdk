@@ -53,6 +53,7 @@ import {
   type PageObstacles,
 } from "./autoPlace.js";
 import {
+  checkSeal,
   commitmentHash,
   encryptBytes,
   generateKey,
@@ -67,6 +68,8 @@ import {
   type QrPlacement,
 } from "./pdf.js";
 import { decideBrandedQr, PT_PER_MM } from "./brandedQr.js";
+import { readInkInTime } from "./pageInk.js";
+import { captionSideByInk } from "./smartPlace.js";
 import {
   isStampable,
   normalizeToPdf,
@@ -151,8 +154,9 @@ export interface SealDocumentParams {
    *      {@link SealDocumentResult.sealMode}). No conversion, no rejection.
    *  Only empty input errors. */
   file: Uint8Array | string;
-  /** Document type, e.g. `"invoice"`, `"check"`, `"lease"`. Some sensitive
-   *  types (M-1) require a verified issuer account. */
+  /** Document type, e.g. `"invoice"`, `"lease"`, `"contract"`. Some types
+   *  (wire instructions, titles, government forms, ...) can only be sealed by
+   *  a verified account: the API refuses them with `verified_account_required`. */
   documentType: string;
   /** Plaintext fields disclosed to verifiers (see {@link SealDocumentFields}). */
   fields?: SealDocumentFields;
@@ -172,11 +176,8 @@ export interface SealDocumentParams {
    *  documents each page's QR URL additionally carries the display-only
    *  `&p=<page>` orientation tag. Default `false`. */
   allPages?: boolean;
-  /**
-   * NOT SUPPORTED in v0.2: the reserve→commit contract records `valid_until`
-   * only. Passing a value throws `invalid_argument` — this parameter exists
-   * so the limitation is explicit rather than silently dropped.
-   */
+  /** Optional ISO-8601 start of the validity window → `valid_from`. Must be
+   *  before `validUntil` when both are given. */
   validFrom?: string;
   /** Optional ISO-8601 expiry (Time-Locked Verification) → `valid_until`. */
   validUntil?: string;
@@ -286,6 +287,9 @@ const NON_RETRIABLE_COMMIT_ERRORS = new Set([
   "reservation_conflict",
   "already_committed",
   "reservation_expired",
+  // The rail already holds this draft's piece under another key: this
+  // reservation can never be committed; start a new seal.
+  "deposit_mismatch",
 ]);
 
 const clampPct = (v: number): number => Math.min(100, Math.max(0, v));
@@ -347,6 +351,7 @@ function sealError(
     : "";
   return new ValidPayError(base.code, `${base.message}${suffix}`, {
     ...(base.status !== undefined ? { status: base.status } : {}),
+    ...(base.retryAfter !== undefined ? { retryAfter: base.retryAfter } : {}),
     details: {
       reservation_id: intentId,
       qr_mac: qrMac,
@@ -396,6 +401,38 @@ async function commitWithRetry(
   }
 }
 
+/** The validity window as the commit takes it. */
+interface ValidityWindow {
+  valid_from?: string;
+  valid_until?: string;
+}
+
+/**
+ * The window of `params` in the commit's form: ISO datetimes in UTC (the API
+ * refuses an offset), the end after the start. Throws `invalid_argument`
+ * before anything is reserved.
+ */
+function validityWindow(params: SealDocumentParams): ValidityWindow {
+  const parse = (name: "validFrom" | "validUntil"): number | undefined => {
+    const value = params[name];
+    if (value === undefined) return undefined;
+    const t = Date.parse(value);
+    if (Number.isNaN(t)) {
+      throw new ValidPayError("invalid_argument", `${name} is not a valid ISO-8601: ${value}`);
+    }
+    return t;
+  };
+  const from = parse("validFrom");
+  const until = parse("validUntil");
+  if (from !== undefined && until !== undefined && from >= until) {
+    throw new ValidPayError("invalid_argument", "validFrom must be before validUntil");
+  }
+  return {
+    ...(from !== undefined ? { valid_from: new Date(from).toISOString() } : {}),
+    ...(until !== undefined ? { valid_until: new Date(until).toISOString() } : {}),
+  };
+}
+
 /**
  * SIDECAR seal for a NON-stampable original (Office docs, arbitrary binaries).
  * The ORIGINAL bytes are encrypted + committed unchanged; a SEPARATE
@@ -407,7 +444,7 @@ async function sealSidecarWithHttp(
   http: SealHttp,
   params: SealDocumentParams,
   rawBytes: Uint8Array,
-  validUntilIso: string | undefined,
+  window: ValidityWindow,
 ): Promise<SealDocumentResult> {
   const tenant = params.tenant ?? DEFAULT_TENANT;
   const verifyBase = (params.verifyBaseUrl ?? DEFAULT_VERIFY_BASE_URL).replace(/\/+$/, "");
@@ -502,7 +539,7 @@ async function sealSidecarWithHttp(
     if (expirationDate !== undefined) body["expiration_date"] = expirationDate;
     if (notes !== undefined) body["notes"] = notes;
     body["metadata"] = metadata;
-    if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
+    Object.assign(body, window);
 
     const data = await commitWithRetry(http, body, intentId, reserve.verification_url);
 
@@ -533,29 +570,8 @@ export async function sealDocumentWithHttp(
   params: SealDocumentParams,
 ): Promise<SealDocumentResult> {
   // ── Local validation (nothing reserved yet — plain errors) ──────────────
-  if (!params.documentType) {
-    throw new ValidPayError("invalid_argument", "documentType is required");
-  }
-  if (params.validFrom !== undefined) {
-    throw new ValidPayError(
-      "invalid_argument",
-      "validFrom is not supported by the reserve→commit seal contract in v0.2 " +
-        "(the commit records valid_until only). Omit validFrom, or use " +
-        "createFileIntent + embedQr for a time-locked start.",
-    );
-  }
-  let validUntilIso: string | undefined;
-  if (params.validUntil !== undefined) {
-    const t = Date.parse(params.validUntil);
-    if (Number.isNaN(t)) {
-      throw new ValidPayError(
-        "invalid_argument",
-        `validUntil is not a valid ISO-8601: ${params.validUntil}`,
-      );
-    }
-    // The commit schema wants a strict ISO datetime — normalize.
-    validUntilIso = new Date(t).toISOString();
-  }
+  checkSeal(params);
+  const window = validityWindow(params);
 
   const rawBytes = await loadFileBytes(params.file);
 
@@ -568,7 +584,7 @@ export async function sealDocumentWithHttp(
   //     PDF. Same scan→decrypt→view flow; no conversion, no format rejection.
   // All in memory — no temp files.
   if (!isStampable(rawBytes)) {
-    return sealSidecarWithHttp(http, params, rawBytes, validUntilIso);
+    return sealSidecarWithHttp(http, params, rawBytes, window);
   }
   // Stampable: normalize an image into a single-page PDF (PDF passes through).
   const bytes = await normalizeToPdf(rawBytes);
@@ -635,6 +651,11 @@ export async function sealDocumentWithHttp(
   //     needed, so it is decided up-front here, exactly as before. ──────────
   let autoDecisions: AutoPlacementDecision[] | undefined;
   const placementFor = new Map<number, QrPlacement>();
+  // Where each page's line goes when the KIT chose the QR's spot ("auto", or
+  // the default corner): above the QR when the page's ink fills the strip the
+  // line needs under it (smartPlace.ts; Command's row "caption strip clear",
+  // Dec 22). A caller's own placement keeps the caption rule as before.
+  const captionSideFor = new Map<number, "under" | "over">();
   // Grow-to-fit knobs hoisted so the deferred (post-reserve) sizing can see them.
   const growMode = autoPlacement !== null && autoPlacement.qrWidthPt === undefined;
   const preferredAnchor = autoPlacement?.preferredAnchor;
@@ -659,6 +680,7 @@ export async function sealDocumentWithHttp(
       if (autoPlacement.minWidthPt !== undefined) autoOpts.minWidthPt = autoPlacement.minWidthPt;
       autoDecisions = await computeAutoPlacements(bytes, targetPages, autoOpts);
       for (const d of autoDecisions) {
+        if (d.captionWhere) captionSideFor.set(d.page, d.captionWhere);
         placementFor.set(d.page, {
           page: d.page,
           anchor: "top-left",
@@ -672,6 +694,20 @@ export async function sealDocumentWithHttp(
   } else {
     for (const page of targetPages) {
       placementFor.set(page, { ...(manualPlacement as QrPlacement), page });
+    }
+    // The default corner is the kit's choice too: read each page's ink, within
+    // limits (pageInk.ts). For a page that was not read the caption rule
+    // decides, as before.
+    if (params.placement === undefined) {
+      for (const g of await readInkInTime(bytes, targetPages)) {
+        const rect = resolveQrRect(placementFor.get(g.page)!, g.pageWidthPt, g.pageHeightPt);
+        const side = captionSideByInk(g.obstacles, g.pageWidthPt, g.pageHeightPt, {
+          x: rect.x,
+          y: g.pageHeightPt - rect.y - rect.size,
+          width: rect.size,
+        });
+        if (side) captionSideFor.set(g.page, side);
+      }
     }
   }
 
@@ -739,6 +775,7 @@ export async function sealDocumentWithHttp(
         // Authoritative branded verdict: the shared contract on this page's
         // exact URL + chosen size (byte-for-byte what embedQr will draw).
         const brand = decideBrandedQr(pageUrl, grown.widthPt / PT_PER_MM);
+        if (grown.captionWhere) captionSideFor.set(g.page, grown.captionWhere);
         autoDecisions.push({
           ...grown,
           page: g.page,
@@ -771,6 +808,7 @@ export async function sealDocumentWithHttp(
         tenant,
         qrMac,
         ...(pageTagged ? { pageTag: page } : {}),
+        ...(captionSideFor.has(page) ? { captionSide: captionSideFor.get(page)! } : {}),
       });
     }
 
@@ -823,7 +861,7 @@ export async function sealDocumentWithHttp(
     if (expirationDate !== undefined) body["expiration_date"] = expirationDate;
     if (notes !== undefined) body["notes"] = notes;
     if (Object.keys(metadata).length > 0) body["metadata"] = metadata;
-    if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
+    Object.assign(body, window);
 
     // ── 8. Commit — one automatic retry on network-shaped failures only ──
     const data = await commitWithRetry(http, body, intentId, reserve.verification_url);

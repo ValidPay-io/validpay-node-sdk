@@ -1,5 +1,5 @@
 import { randomBytes, createCipheriv, createDecipheriv, createHash } from "node:crypto";
-import { ValidPayError } from "./types.js";
+import { ValidPayError, type OnBehalfOf } from "./types.js";
 
 const ALGORITHM = "aes-256-gcm";
 const KEY_BYTES = 32;
@@ -72,15 +72,23 @@ export function decryptBytes(blob: string, key: string, aad?: string): Buffer {
   }
 
   const iv = buf.subarray(0, IV_BYTES);
-  const authTag = buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
-  const ciphertext = buf.subarray(IV_BYTES + TAG_BYTES);
-
-  const decipher = createDecipheriv(ALGORITHM, keyBuf, iv);
-  decipher.setAuthTag(authTag);
-  if (aad) decipher.setAAD(Buffer.from(aad, "utf8"));
+  const open = (authTag: Buffer, ciphertext: Buffer): Buffer => {
+    const decipher = createDecipheriv(ALGORITHM, keyBuf, iv);
+    decipher.setAuthTag(authTag);
+    if (aad) decipher.setAAD(Buffer.from(aad, "utf8"));
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  };
 
   try {
-    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    // This kit's order: iv || authTag || ciphertext.
+    return open(buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES), buf.subarray(IV_BYTES + TAG_BYTES));
+  } catch {
+    // A document sealed on the ValidPay dashboard is stored as
+    // iv || ciphertext || authTag (WebCrypto's order); the website's
+    // verifier tries both, and so does this kit. It keeps WRITING its own.
+  }
+  try {
+    return open(buf.subarray(buf.length - TAG_BYTES), buf.subarray(IV_BYTES, buf.length - TAG_BYTES));
   } catch (cause) {
     throw new ValidPayError(
       "decryption_failed",
@@ -92,6 +100,28 @@ export function decryptBytes(blob: string, key: string, aad?: string): Buffer {
 
 export function decrypt(blob: string, key: string, aad?: string): string {
   return decryptBytes(blob, key, aad).toString("utf8");
+}
+
+/**
+ * The first line of every road that seals: before anything is sent, or reserved.
+ *
+ * Half of a character is no text: the API would keep another sign in its place. A
+ * document whose type holds one would show another type than was sealed, or, where the
+ * type is bound into the encryption, not open any more; and two customers of a
+ * platform could become one.
+ */
+export function checkSeal(params: { documentType: string; onBehalfOf?: OnBehalfOf }): void {
+  const { documentType, onBehalfOf } = params;
+  if (!documentType) throw new ValidPayError("invalid_argument", "documentType is required");
+  const texts = { documentType, "onBehalfOf.ref": onBehalfOf?.ref, "onBehalfOf.name": onBehalfOf?.name };
+  for (const [name, text] of Object.entries(texts)) {
+    if (/[\ud800-\udfff]/u.test(text ?? "")) {
+      throw new ValidPayError(
+        "invalid_argument",
+        `${name} holds half of a character (a lone surrogate): it must be whole text`,
+      );
+    }
+  }
 }
 
 /**

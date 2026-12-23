@@ -277,15 +277,55 @@ describe("sealDocument — one-call reserve→stamp→encrypt→commit", () => {
     expect(unknown.sealMode).toBe("sidecar");
   });
 
-  it("rejects validFrom (unsupported by the v0.2 commit contract) before any network call", async () => {
+  // The commit takes `valid_from` beside `valid_until`: ISO datetimes ending in
+  // "Z" (the API refuses an offset), valid_until after valid_from.
+  it.each([
+    ["a stamped PDF", async () => ({ file: await blankPdf(1) })],
+    ["a file sealed with a certificate", async () => ({ file: Buffer.from("PK\x03\x04 a.docx"), fileName: "a.docx" })],
+  ])("sends validFrom as valid_from, in UTC: %s", async (_what, file) => {
+    const { client, commitBodies } = mockApi();
+    await client.sealDocument({
+      ...(await file()),
+      documentType: "invoice",
+      validFrom: "2026-08-01T02:00:00+02:00",
+      validUntil: "2027-01-01",
+    });
+    const [body] = commitBodies();
+    expect(body!["valid_from"]).toBe("2026-08-01T00:00:00.000Z");
+    expect(body!["valid_until"]).toBe("2027-01-01T00:00:00.000Z");
+  });
+
+  it("validFrom alone: no valid_until is sent, and neither when none is given", async () => {
+    const { client, commitBodies } = mockApi();
+    await client.sealDocument({
+      file: await blankPdf(1),
+      documentType: "invoice",
+      validFrom: "2026-08-01T00:00:00Z",
+    });
+    await client.sealDocument({ file: await blankPdf(1), documentType: "invoice" });
+    const [from, none] = commitBodies();
+    expect(from!["valid_from"]).toBe("2026-08-01T00:00:00.000Z");
+    expect(from).not.toHaveProperty("valid_until");
+    expect(none).not.toHaveProperty("valid_from");
+    expect(none).not.toHaveProperty("valid_until");
+  });
+
+  it.each([
+    [{ validFrom: "next spring" }, /validFrom is not a valid ISO-8601: next spring/],
+    [{ validUntil: "whenever" }, /validUntil is not a valid ISO-8601: whenever/],
+    [
+      { validFrom: "2027-01-01T00:00:00Z", validUntil: "2026-01-01T00:00:00Z" },
+      /validFrom must be before validUntil/,
+    ],
+    [
+      { validFrom: "2027-01-01T00:00:00Z", validUntil: "2027-01-01T00:00:00Z" },
+      /validFrom must be before validUntil/,
+    ],
+  ])("refuses the window %j before any network call", async (window, message) => {
     const { client, fetchMock } = mockApi();
     await expect(
-      client.sealDocument({
-        file: await blankPdf(1),
-        documentType: "invoice",
-        validFrom: "2026-08-01T00:00:00Z",
-      }),
-    ).rejects.toMatchObject({ code: "invalid_argument" });
+      client.sealDocument({ file: await blankPdf(1), documentType: "invoice", ...window }),
+    ).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(message) });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

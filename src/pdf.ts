@@ -30,6 +30,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
+import { QR_CAPTION, placeQrCaption, qrCaptionSize } from "./qrCaption.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
 
@@ -263,6 +264,11 @@ export interface EmbedQrOptions {
   /** Display-only page tag (`&p=`) for all-pages seals — the 1-based page
    *  THIS QR is stamped on. See {@link VerifyUrlOptions.page}. */
   pageTag?: number;
+  /** Where the line under the QR goes when the kit chose the QR's spot
+   *  ("auto", or the default corner) and the page's ink fills the strip
+   *  under it: "over" puts it above the QR when it fits there. Default
+   *  "under" (the caption rule as before; a caller's own placement). */
+  captionSide?: "under" | "over";
   /** QR rendering tweaks. */
   qr?: QrRenderOptions;
 }
@@ -279,6 +285,10 @@ let smallQrWarned = false;
  * the mark appears is decided by {@link decideBrandedQr} (Prompt 158) from
  * the payload and the printed size alone: large enough placements get EC-H +
  * mark, small ones stay plain EC-M exactly like before. No flags.
+ *
+ * Under the QR goes one line, `verify.keyhalve.com`, in the QR's ink (above
+ * it when the QR sits too low on the page; left out when the page has room
+ * for neither). The QR and its spot are unchanged by it. See qrCaption.ts.
  *
  * Requires the optional peer deps `pdf-lib` and `qrcode` (`npm i pdf-lib
  * qrcode`); it throws a `missing_dependency` ValidPayError if either is
@@ -349,6 +359,8 @@ export async function embedQr(
   // this stays pixel-consistent with the console/website/checkbooks renderers.
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
   drawQrVector(page, pdfLib.rgb, rect, built, q);
+  const font = await doc.embedFont(pdfLib.StandardFonts.Helvetica);
+  drawQrCaption(page, pdfLib.rgb, font, rect, q, opts.captionSide ?? "under");
   return doc.save();
 }
 
@@ -537,6 +549,44 @@ function drawQrVector(
   });
 }
 
+/**
+ * The one line under the QR drawn at `rect` (the rule: qrCaption.ts), in the
+ * QR's own ink. Draws nothing when the line has no room on the page.
+ */
+function drawQrCaption(
+  page: PdfLibPage,
+  rgb: PdfLibRgb,
+  font: PdfLibFont,
+  rect: ResolvedQrRect,
+  q: QrRenderOptions,
+  prefer: "under" | "over" = "under",
+): void {
+  const { width, height } = page.getSize();
+  const size = qrCaptionSize(rect.size);
+  const ascent = font.heightAtSize(size, { descender: false });
+  const spot = placeQrCaption(
+    { width, height },
+    { left: rect.x, top: height - rect.y - rect.size, size: rect.size },
+    size,
+    {
+      // Letter by letter, as drawText draws it: the measure of the whole string
+      // takes off kerning that is not drawn, and the line would sit off centre.
+      width: [...QR_CAPTION].reduce((sum, letter) => sum + font.widthOfTextAtSize(letter, size), 0),
+      ascent,
+      descent: font.heightAtSize(size) - ascent,
+    },
+    prefer,
+  );
+  if (!spot) return;
+  page.drawText(QR_CAPTION, {
+    x: spot.x,
+    y: height - spot.baseline,
+    size,
+    font,
+    color: rgb(...hexToRgb01(q.darkColor ?? DEFAULT_DARK)),
+  });
+}
+
 /** `#RGB` / `#RRGGBB` / `#RRGGBBAA` → [r, g, b] in 0..1 (alpha ignored —
  *  QR surfaces must stay opaque). */
 function hexToRgb01(hex: string): [number, number, number] {
@@ -570,6 +620,15 @@ interface PdfLibPage {
     color: unknown;
   }) => void;
   drawCircle: (o: { x: number; y: number; size: number; color: unknown }) => void;
+  drawText: (
+    text: string,
+    o: { x: number; y: number; size: number; font: PdfLibFont; color: unknown },
+  ) => void;
+}
+
+interface PdfLibFont {
+  widthOfTextAtSize: (text: string, size: number) => number;
+  heightAtSize: (size: number, o?: { descender?: boolean }) => number;
 }
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
@@ -578,9 +637,11 @@ interface PdfLibModule {
   PDFDocument: {
     load: (bytes: Uint8Array) => Promise<{
       getPages: () => PdfLibPage[];
+      embedFont: (font: string) => Promise<PdfLibFont>;
       save: () => Promise<Uint8Array>;
     }>;
   };
+  StandardFonts: { Helvetica: string };
   rgb: PdfLibRgb;
 }
 

@@ -12,9 +12,35 @@
  *
  * The API is mocked (reserve/commit); all crypto + stamping is real.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { ValidPayClient } from "../src/client.js";
+
+/**
+ * Deterministic key bytes (Command, 2026-12-06): the key rides in the QR, so
+ * random bytes changed the QR's modules on every run, and the CRAMPED case
+ * (a ~60pt plain QR decoded by jsQR) failed about 1 run in 12 (measured: 1 of
+ * 12 locally; once on GitHub at 3a697fd). randomBytes is a seeded sequence,
+ * reset before each test, so each case stamps the same QR every run.
+ */
+const seed = vi.hoisted(() => ({ counter: 0 }));
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  const randomBytes = (n: number): Buffer => {
+    const out: Buffer[] = [];
+    let have = 0;
+    while (have < n) {
+      const block = actual.createHash("sha256").update(`autoGrowSeal-seed-${seed.counter++}`).digest();
+      out.push(block);
+      have += block.length;
+    }
+    return Buffer.concat(out).subarray(0, n);
+  };
+  return { ...actual, default: { ...actual, randomBytes }, randomBytes };
+});
+beforeEach(() => {
+  seed.counter = 0;
+});
 
 const INTENT_ID = "vp_growseal01234567";
 const QR_MAC = "Ab3dEf5h9kLm";

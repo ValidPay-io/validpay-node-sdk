@@ -4,11 +4,79 @@ All notable changes to `@validpay/node-sdk` are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.10.0] - unreleased
 
-## [0.10.0] - 2026-07-22
+**Upgrading from 0.9.0 (breaking): what to change.**
+- Every seal now splits the key three ways (End-Cell). Put the one-time
+  anti-fake code in the verify URL: `buildVerifyUrl(retrievalId, key, { qrMac })`.
+  A link without it stops opening once the rail requires the code.
+- Stop calling `createSplitKeyIntent()`, `createSelectiveIntent()` and
+  `createIntentBatch()`: they now throw (`retired`, `legacy_batch_retired`).
+  Call `createIntent()` (or `createFileIntent()` / `sealDocument()`) instead.
+- Handle `qr_mac_missing` on a seal (the document was sealed without its code:
+  revoke it and seal again) and `rail_binding_missing` on a verify (treat the
+  document as not genuine).
+- Documents sealed before keep verifying; nothing to change for them.
 
 ### Changed — BREAKING
+
+- **`createFileIntent()` seals with End-Cell by default**, the same rule as
+  `createIntent()`: no explicit `splitKey` means a three-way split of the file
+  bytes, returning the QR's piece as `key` and the one-time `qrMac`.
+- **`createSplitKeyIntent()` and `createSelectiveIntent()` are retired**: they
+  throw `ValidPayError` code `retired` locally instead of a server `400`.
+  Documents sealed with them before 2026-07-22 still verify.
+
+### Changed
+
+- **Every QR the kit stamps has one line under it, `verify.keyhalve.com`**, as
+  on the website: `embedQr()`, `sealDocument()` and the certificate of a file
+  that cannot be stamped (there it replaces "SCAN TO VERIFY"). The QR and its
+  place are unchanged.
+- `sealDocument()` takes `validFrom` (it was refused): sent as `valid_from`,
+  beside `valid_until`.
+- An API refusal now says what to do: `err.message` ends with the API's own
+  sentence (for example "can only be sealed by a verified account",
+  "Please confirm your email address first", "Sealing is paused because your
+  last payment didn't go through"), and `err.code` / `err.status` /
+  `err.details` are the API's. New codes documented in the README:
+  `verified_account_required`, `email_not_confirmed`, `payment_overdue`,
+  `api_key_expired`, `insufficient_scope`, `commit_in_progress`,
+  `deposit_mismatch`. The README no longer lists `unauthorized` (the kit
+  throws `missing_api_key` / `invalid_api_key`).
+- A 429 carries `err.retryAfter`, the seconds the API asks you to wait.
+- `verifyIntent()` on an End-Cell document reports `railBinding`:
+  `"content_bound"` or `"custody_only"`, so an answer without the rail's
+  content binding is never the same "ok" as one with it.
+- A verify can no longer hang: the rail call has a 15 s limit and the API
+  call's limit covers the answer body.
+- `sealDocument()`: after `deposit_mismatch` the error no longer says the
+  reservation can be retried.
+- README and package description rewritten in ValidPay's approved words
+  (End-Cell, "the key is split three ways", tamper-evident; a scan shows what
+  was sealed for a person to compare, it does not prove the paper). Every
+  example uses the live calls and carries the anti-fake code (`qrMac`). The
+  README says the package is ESM-only. Keywords no longer include words
+  ValidPay does not use for the product.
+- `decryptBytes()` (and so `verifyIntent()`) opens a document sealed on the
+  ValidPay dashboard (stored as iv, ciphertext, tag) as well as the kit's own
+  order.
+- **A seal whose answer carries no anti-fake code now throws**
+  `ValidPayError("qr_mac_missing")`, naming the sealed `retrievalId` (revoke
+  it and seal again), instead of returning a result whose verify URL would
+  stop opening. `qrMac` is always present on a successful seal.
+- When the API marks a document `rail_binding: true` (its rail piece was
+  deposited content-bound), `verifyIntent` requires the rail's content-bound
+  signature (`sig_v` 2) and refuses a v1-only or stripped rail answer with
+  `rail_binding_missing`. Documents without the flag keep the older rule.
+- `ValidPayError.details` never carries key material: pieces, fragments and
+  signatures are shown as `"[withheld]"`.
+- A `documentType` that holds half of a character (a lone surrogate) is refused
+  with `invalid_argument` before anything is sent, and so is such an
+  `onBehalfOf.ref` or `onBehalfOf.name`. The API could not keep it as it is, and
+  a document whose type is bound into its encryption could not be opened again.
+
+### Changed — BREAKING (End-Cell by default)
 
 - **`createIntent()` now seals with 3-of-3 End-Cell by default** (the one-rail
   cut-over). It delegates to `createEndCellIntent()`: the AES-256 key is split
@@ -16,8 +84,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   one KeyHalve rail piece, one ValidPay platform piece. No single party can
   reassemble it.
 
-  The **return shape is unchanged** (`{ retrievalId, key, qrMac? }`), so callers
-  that simply embed `key` in a QR need no code change.
+  The return shape is `{ retrievalId, key, qrMac }`. Callers that embed `key`
+  in a QR must also put `qrMac` in the verify URL (`buildVerifyUrl(..., {
+  qrMac })`): a URL without it stops opening once the rail requires the code.
 
   Passing `splitKey` (either value) still builds the legacy 2-of-2 / single-key
   body, but the API now refuses those with `400 legacy_seal_disabled` unless the
@@ -145,8 +214,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   draft. Returns `{ sealedPdf, intentId, qrMac, verifyUrl, certificateUrl,
   verificationUrl }`. Requires an account-linked API key with `intent:create`
   and the optional peer deps `pdf-lib` + `qrcode`. PDF input only in v0.2
-  (non-PDF throws `unsupported_file_type`); `validFrom` is not part of the
-  commit contract and throws `invalid_argument` (use `valid_until` only).
+  (non-PDF throws `unsupported_file_type`).
   Commit failures carry `details.reservation_id` / `details.qr_mac` (the
   draft stays held server-side, 24 h TTL, fail-closed); network-shaped commit
   failures are retried once automatically, and a retry answered
@@ -197,12 +265,11 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **End-Cell issuance — `createEndCellIntent()`** (recommended). KeyHalve's
-  blind-rail flow: encrypts the payload locally and XOR-splits the AES key into
-  **ShareA** (returned as `key`, rides the QR) plus one share per holder
-  (`holders` defaults to `["keyhalve", "platform"]` → a 3-of-3 split). No
-  single party — not the platform, not KeyHalve — can read or reassemble the
-  key. Requires the API deployment to have End-Cell issuance enabled.
+- **End-Cell issuance — `createEndCellIntent()`** (recommended). Encrypts the
+  payload locally and splits the AES key three ways: **ShareA** (returned as
+  `key`, rides the QR) plus one share per holder (`holders` defaults to
+  `["keyhalve", "platform"]`). No single party can unseal the document
+  alone. Requires the API deployment to have End-Cell issuance enabled.
 - **Rail verify.** `verifyIntent` now detects End-Cell intents and fetches the
   independent KeyHalve rail share alongside the platform share, verifying the
   rail's Ed25519 signature against a **pinned** key (fail-closed) before
@@ -215,8 +282,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   `buildVerifyUrl` (and `embedQr`) emit verify links on the canonical
   KeyHalve verifier origin by default.
 - README leads with End-Cell (recommended) — quick start, feature list, and
-  "How it works" document the 3-share blind-rail flow first; split-key stays
-  the `createIntent` default (2-share).
+  "How it works" document the three-way split first; the two-share seal
+  stayed the `createIntent` default in this release.
 
 ## [0.8.0] — 2026-06-18
 
@@ -228,8 +295,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   `createSelectiveIntent` / `createIntentBatch`. `ref` is your own id for the
   business (the dedupe key — same `ref` rolls up); `name` is who the verifier
   sees. The verifier sees that business as the issuer, attributed *through* your
-  platform, at the `delegated` trust rung. ValidPay stays blind to the document
-  contents — this is identity only.
+  platform, at the `delegated` trust rung. The declaration is about identity
+  only; the document stays encrypted.
 - `verifyIntent` now surfaces `verificationLevel` (`none` < `delegated` <
   `domain` < `business`) and `delegatedBy` (`{ platform, platformLevel }`, or
   `null`) so verifiers can render the graded badge.
@@ -243,7 +310,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - **File mode — `createFileIntent()`** (Prompt 099). Seal a full document file
   (PDF, image, DOCX, …) end-to-end: pass the raw bytes (`Uint8Array`/`Buffer`),
   an optional `fileName` and `fileContentType`, and the SDK AES-256-GCM-encrypts
-  the bytes locally (split-key by default) and registers them with file
+  the bytes locally (two-share by default in this release) and registers them with file
   metadata. A verifier decrypts back the exact original bytes for a
   byte-for-byte match and the correct download type.
 - Low-level `encryptBytes()` / `decryptBytes()` helpers for raw-bytes payloads
@@ -253,12 +320,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **Split-key protection (Patent C) is now the default** (Prompt 094).
+- **The two-share seal is now the default** (Prompt 094).
   `createIntent()` splits the AES key into two XOR shares: Share A is
-  returned as `key`, Share B is stored on the ValidPay server. The full
-  decryption key never exists on any single system after the call
-  returns. Pass `splitKey: false` for the legacy single-key flow.
-- `verifyIntent()` now verifies split-key intents transparently: when
+  returned as `key`, Share B is stored on the ValidPay server. Neither
+  share alone opens the document. Pass `splitKey: false` for the
+  single-key flow.
+- `verifyIntent()` now verifies two-share intents transparently: when
   the API marks an intent `split_key`, it fetches Share B from the
   fragment endpoint and XOR-combines it with the key you pass (Share A),
   instead of throwing `split_key_required`. Legacy intents verify
@@ -267,7 +334,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ### Deprecated
 
 - `createSplitKeyIntent()` — now an alias for `createIntent()` (which
-  does split-key by default). Emits a `DeprecationWarning` once per
+  seals two-share by default). Emits a `DeprecationWarning` once per
   process; will be removed in 1.0.
 
 ## [0.3.1] — 2026-06-08

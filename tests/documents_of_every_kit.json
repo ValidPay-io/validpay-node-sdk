@@ -1,0 +1,314 @@
+[
+ {
+  "sealed_by": "python",
+  "document_type": "invoice",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "HunR5bWi0iQTiQvXcwgdP1WyODREYZGU8KWmXwMFOPw=",
+  "encrypted_payload": "PUOjG/vnYBvcrkd1OS6ka+XO8FrNTHRsewm12YyrlUT56QYS"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "invoice",
+  "valid_from": "2026-08-01T00:00:00.000Z",
+  "valid_until": "2027-08-01T00:00:00.000Z",
+  "key": "H3JLSVrB/CD6ahGLf4+KV7xtgxv2reonThiL6p4k2mo=",
+  "encrypted_payload": "kTeXUPWm4GELPYQuO9xMMKWTi5wi7i0xAD0u04JCqgMCxc0L"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "invoice",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": null,
+  "key": "VCbbeXTJaEXiJaRYmBFdfkFF0KAof7dz0pJFbY5C6kU=",
+  "encrypted_payload": "9UaJ4jTilyLBgfHCHqoVGO0RX8A1UEnFLpRWt8KnbMfeYn7I"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "invoice",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": "2039-08-31T23:59:59.001Z",
+  "key": "v1+MulOSm3AxpGNBqRwjzh8KlFuz5Cajp3GRt44H3hU=",
+  "encrypted_payload": "H+oznSA87fJSp+sbyjlxsJqbsZw3+P7H/oiCTIbG9U6qIv6s"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "Fa\u00e7ade permit",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "UmWL5OHXEa7XdZrletBZ6fKXvSskmtnyG//6bE+YJvQ=",
+  "encrypted_payload": "/hmb9JjYdD5IUuX2uhWqzYYWd56ekJWufG24rOvVXIfxHJmA"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "Fa\u00e7ade permit",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": "2039-08-31T23:59:59.001Z",
+  "key": "ZtETF/vZ344JFOcyu1qbJjt5Nv1il+Pt/vAaBDFeHpQ=",
+  "encrypted_payload": "mXauw1nlcBQsCYS6GYFG7Id65d7rCb3cJAajIQwLeii2DddW"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "\u0420\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u0438\u0435",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "YDvz/EC2mEdwTq5uNJ5OsnKU7qP25pW9HZ++4xnjWQk=",
+  "encrypted_payload": "lM+w+hIlKi67snkoZL0w7sJkguZJgae/kYM9hSla28fGtiIS"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "\u8a3c\u660e\u66f8",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "kfIKjj591lslYMjUIuJI0OBsfKQt3S6idrEnxJdbK8E=",
+  "encrypted_payload": "hMF0P/oQybZwyz5Gebc8qv7suj9Jhr5VLXWLq8vCx0mLZ7xr"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "permit \ud83d\ude00",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "DPZqJYg/c3NTH61/QRdxVnucbVsnai3OHGqOWEOv9kw=",
+  "encrypted_payload": "lRQ+Rx0FbAsirvEKxpRwMiEZmnE4acoORAKJKZVMi/3HCJz9"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "the owner\u2019s \u201cpermit\u201d",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "6Hx/b7Mosa0N+6WhfaIQieBMXb5sEEU4DlOLhzjLa5Q=",
+  "encrypted_payload": "W2fhjhuS0BrDrCrqE2jwTxjLM3yPLg+rv79k8prsb23+Dk/m"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "line\u2028break\u007f",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "3waM77FWFFYUGEpqQdDjziMNqFyhV4XWxu0frkQOHWM=",
+  "encrypted_payload": "JjdxHpgrwNQiY1hM85paV12LtOkhYxP4W3V70J26TlHaYfw8"
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "tab\t \u0001 \" \\ /",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "qSBXpqmTVMXqq16mHidNkgqPWdr914ZIEjd2XF3T3EI=",
+  "encrypted_payload": "ANNwX/diVMnMG0l09sJjxRtgb8UopkjYDpVHVNHFzCm9/vrq"
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "invoice",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "2J+mQqdaY3KJflmsjP5YJDWd8CrdyXBziPuAgawS2SY=",
+  "encrypted_payload": "EUPKGhMsT1cfbeTPp4njBcwVknVFfMb8nz/r57a8JE5AfnU="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "invoice",
+  "valid_from": "2026-08-01T00:00:00Z",
+  "valid_until": "2027-08-01T00:00:00Z",
+  "key": "306Z3y5NIt9LOa4DGvCd0yOCPC+lq+NBFeRhPSpS/Ow=",
+  "encrypted_payload": "WnMFfoEg8ancCmx6cnNrRa5XXfc/gWiipZDHUmICa/YqARU="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "invoice",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": null,
+  "key": "foupHqW8Q1c8GYQiNAKeqcJeGCq/n4XDl4x7AI257wM=",
+  "encrypted_payload": "bNwJVVRxSVhV/zkxqRGlxFBvYpnWb/1Pe5aKI+CInx1cPeY="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "invoice",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": "2039-08-31T23:59:59.001Z",
+  "key": "JPXVmnxNU8SLRWOjguLrBllJX1WkWUYMiYxKW3UxyB0=",
+  "encrypted_payload": "i59V9D8ZQMl+d0MNySCG67b1kOYg2Gkwlkv7pzpSfn7SHaA="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "Fa\u00e7ade permit",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "jrHZWNVT+CMVbrKInzHfOBVKIR6Adhg3EyeZStK1rm8=",
+  "encrypted_payload": "noGwI4H0iViRgx9kbXZVoLtptHC6C4rg9YiNopasg1gIrh8="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "Fa\u00e7ade permit",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": "2039-08-31T23:59:59.001Z",
+  "key": "vDU/ROb+MneijJOzKujz1RUk9p4+ai6J8XUhlS1fypQ=",
+  "encrypted_payload": "N6cGCWSbFU24Yn5Ce3Wd8J4kTBqPCtt1kO/GL2t9leqdrPg="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "\u0420\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u0438\u0435",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "qoi+y2NPdZIu4fGp/A1WQvDohPFl9jinzN+eLwCqXfE=",
+  "encrypted_payload": "UnIiQpYF6XZhNs21h5jyDwRD97FWpqCat4UHp73cXsoZWIk="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "\u8a3c\u660e\u66f8",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "8DS7IbCj0x8CVVkpjlLaw95qA2UUKQpKxCqzrTVQzww=",
+  "encrypted_payload": "ZHWc9CwjU4jNQ41FCgbaauqHure5I4otAGDZKMCgoDZeAOk="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "permit \ud83d\ude00",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "vlNseHAL9z1BRDr6Z9rYedZMj/UuZxMjF1j87wNBIjs=",
+  "encrypted_payload": "1nN6ydw/F6BFpR/W7s30VAfB5GDPj+GY1aTFIxh732sgz7w="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "the owner\u2019s \u201cpermit\u201d",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "IburcGft2B8CrvCfDUYTtz05K5kQamnjkaE+eHWTK+Y=",
+  "encrypted_payload": "crIrKye6vBqHjGQEnKWXGEGHqyqmw60wD/yvc7FmXN3CpMg="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "line\u2028break\u007f",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "pljSMpXzneSpWqefR4OjC4L0t5w5CmZKCqwN9RW6JOQ=",
+  "encrypted_payload": "iPI1pfd6ze9t6aEe8kIL0s90gH+4loKik75ZuusAtB8pkzA="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "tab\t \u0001 \" \\ /",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "iwWMlgaFBrPpzA2CfrvFC9yCvSJl3NzbnAmvb6rZ4mQ=",
+  "encrypted_payload": "LU+t1VDYTaTW8voYDejdQ3FqmYpSBnktqTU/JIbUtB0f4nA="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "invoice",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "7IRxozx30JG/MAk0GYxPJV5C89o/+bhGi/LWnf0Z1Io=",
+  "encrypted_payload": "TL//uP1NRedDfL3cRQ9MExcpRYMN6ZGMUwN0zyT3mrDG/B4="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "invoice",
+  "valid_from": "2026-08-01T00:00:00Z",
+  "valid_until": "2027-08-01T00:00:00Z",
+  "key": "nVF/UCuFFLrQ0vyuewAf3omGA7bTDXLOWy0nPFvLTIc=",
+  "encrypted_payload": "fO5yVeZDGNUbCo739u9doHyLzgC7Zs3Mai/FqrH3iUTfsVk="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "invoice",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": null,
+  "key": "02wgfElxCWrU2J64DTE7xRui4OB2fWm7d1oUf+CUSMQ=",
+  "encrypted_payload": "bzieej1gPHxLzvAX1vY8kk5zC3b9ilbIf03UAyAGDDJi/K0="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "invoice",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": "2039-08-31T23:59:59.001Z",
+  "key": "IvHqJX3uy9csfHR+RJP1nyx7ZKl3Xq5eE3xGTzawS98=",
+  "encrypted_payload": "mkcH9QCzBIeSdn3d66KKvC/pNPrlBDW3voyr2T3CFqH4aXU="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "Fa\u00e7ade permit",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "Fb7g7EdYZRgA2Ck3xyqpghNcSXRGqLL3tQcwoeRjzi4=",
+  "encrypted_payload": "Yp9GP+zDbEZ2w7fy4wzXg4/XxYn1S5Q4D1Shj1MJ4gGuq24="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "Fa\u00e7ade permit",
+  "valid_from": "2038-03-23T09:21:20.444Z",
+  "valid_until": "2039-08-31T23:59:59.001Z",
+  "key": "ah9QnOhzgDXCU/wGYZHo9lQU8GMQ3pJ+lSFpoYr1jDw=",
+  "encrypted_payload": "LeOLG9x6NOPtIj/n7cRhrwU4idL1C8DLaVq1TMagvW8FQXA="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "\u0420\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u0438\u0435",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "tqbYilqDksV4zCJ2KWIOZci3xREktfQm7JJRIqWnL5k=",
+  "encrypted_payload": "BOeP/YWyDEFT+lDsMD6IAdo3msES9VdI0z66pSs/+Me9gsM="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "\u8a3c\u660e\u66f8",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "kmU372FK8ghqVftmM0Xd7XXnktzceg4HSANJ6p2ukNQ=",
+  "encrypted_payload": "sGW33sNLF+8oiPPrqH25YbfmoeWyHz77AgjXA5CkPdvJS24="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "permit \ud83d\ude00",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "n3swcedClP45WEPIImzC3qxDtljc9KOPxTnyRh2mZ04=",
+  "encrypted_payload": "xygRDjPpzOWikibCZCKafU5LJ9xdCgxDU3Y9TKnROttLHBI="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "the owner\u2019s \u201cpermit\u201d",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "m1xA41xGx9OQa3DZ9IUlVfm3L4Df+mXpdvCe7RgMnUc=",
+  "encrypted_payload": "voHOvvw8jMO57WquEMzpHaGQ0VLazj+ggH/brMydncRIbGg="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "line\u2028break\u007f",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "MvdVT7fKyOzBbZjNqn2Fe56Ww25KsIjpTcgIGk9LEyE=",
+  "encrypted_payload": "g5UvwSZ2DkG1E5gAt75ICr+3Kd5oqvHcFOkRpytawV1F+Nk="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "tab\t \u0001 \" \\ /",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "/YcDXCiSxxgdVSfb2l3O5V6S9+TFhCmtaK9gxsLNNRQ=",
+  "encrypted_payload": "6bxVnPxNi+jCfc8HT0Qsay7x2f8ClOKXKbQuwk4EEw4D0JY="
+ },
+ {
+  "sealed_by": "python",
+  "document_type": "paragraph\u2029line\u2028end",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "gUoCW1xUeO297IQgaWTsruZ/1YGADBe8/e4YPDJ38S4=",
+  "encrypted_payload": "n/MLIBSuBT4o5XL6nBqBmyuuQdExwjiSNqoF+3fZ/4IctDs="
+ },
+ {
+  "sealed_by": "node",
+  "document_type": "paragraph\u2029line\u2028end",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "FeA3N0AviASWn/JNc6/ub5KowHy1/EuD7OwBvEf6Bac=",
+  "encrypted_payload": "uOt7FFtNK0pYw5lvNNX/diZXHwcvBGt+WR9t17rn4pejbQ0="
+ },
+ {
+  "sealed_by": "react-native",
+  "document_type": "paragraph\u2029line\u2028end",
+  "valid_from": null,
+  "valid_until": null,
+  "key": "tQZZMyLyWY8v2kU1OaZWaoZaUKDOiduK6JHjUBPr2U0=",
+  "encrypted_payload": "ypSS/Foexutj4rNJHA2mlFPK9ph0AQgV+HN7Pc6PTSDdWHY="
+ }
+]

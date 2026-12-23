@@ -1,5 +1,5 @@
 /**
- * KeyHalve rail client (verify side). Fetches the blind rail share `B_keyhalve` from
+ * KeyHalve rail client (verify side). Fetches the rail share `B_keyhalve` from
  * the independent rail and verifies the rail's Ed25519 signature against a PINNED
  * public key. Fails closed on any doubt. The caller XOR-combines the verified rail
  * share with the platform share(s) (from the ValidPay API) and ShareA (the QR key).
@@ -86,7 +86,91 @@ export async function fetchRailPiece(
   intentId: string,
   expectedCommitmentHex?: string,
   qrMac?: string,
+  /** The API says the document's rail piece was deposited content-bound
+   *  (`rail_binding: true` on the intent): the rail's answer MUST carry
+   *  sig_v 2 + commitment + commitment_sig, or it is refused
+   *  (`rail_binding_missing`). A stripped rail answer cannot change the API's
+   *  own answer. */
+  requireBinding = false,
+  /** How long the rail may take, answer body included (default 15 s), so a
+   *  verify never hangs on it (launch audit SDK-5). */
+  timeoutMs: number = DEFAULT_RAIL_TIMEOUT_MS,
 ): Promise<string> {
+  return (
+    await fetchRailPieceChecked(
+      fetchImpl,
+      railBaseUrl,
+      pinnedSpkiB64,
+      intentId,
+      expectedCommitmentHex,
+      qrMac,
+      requireBinding,
+      timeoutMs,
+    )
+  ).piece;
+}
+
+/** What the rail's signed answer proved: `content_bound` = its second
+ *  signature binds the piece to this exact encrypted copy; `custody_only` =
+ *  only the older custody signature (no content binding in the answer). */
+export type RailBinding = "content_bound" | "custody_only";
+
+/**
+ * {@link fetchRailPiece}, also saying which signature the answer carried, so
+ * a custody-only answer is never reported as the same "ok" as a content-bound
+ * one (launch audit SDK-6, register VP-196).
+ */
+export async function fetchRailPieceChecked(
+  fetchImpl: typeof fetch,
+  railBaseUrl: string,
+  pinnedSpkiB64: string,
+  intentId: string,
+  expectedCommitmentHex?: string,
+  qrMac?: string,
+  requireBinding = false,
+  timeoutMs: number = DEFAULT_RAIL_TIMEOUT_MS,
+): Promise<{ piece: string; binding: RailBinding }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchRailPieceWithin(
+      fetchImpl,
+      railBaseUrl,
+      pinnedSpkiB64,
+      intentId,
+      expectedCommitmentHex,
+      qrMac,
+      requireBinding,
+      controller.signal,
+    );
+  } catch (err) {
+    if (err instanceof ValidPayError) throw err;
+    if (controller.signal.aborted) {
+      throw new ValidPayError(
+        "rail_unreachable",
+        `The KeyHalve rail did not answer within ${Math.round(timeoutMs / 1000)}s`,
+        { cause: err },
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Default time limit for one rail call, answer body included. */
+export const DEFAULT_RAIL_TIMEOUT_MS = 15_000;
+
+async function fetchRailPieceWithin(
+  fetchImpl: typeof fetch,
+  railBaseUrl: string,
+  pinnedSpkiB64: string,
+  intentId: string,
+  expectedCommitmentHex: string | undefined,
+  qrMac: string | undefined,
+  requireBinding: boolean,
+  signal: AbortSignal,
+): Promise<{ piece: string; binding: RailBinding }> {
   const base = railBaseUrl.replace(/\/+$/, "");
   const macQuery = qrMac !== undefined ? `?m=${encodeURIComponent(qrMac)}` : "";
   let res: Response;
@@ -94,6 +178,7 @@ export async function fetchRailPiece(
     res = await fetchImpl(`${base}/v1/piece/${encodeURIComponent(intentId)}${macQuery}`, {
       method: "GET",
       headers: { Accept: "application/json" },
+      signal,
     });
   } catch (cause) {
     throw new ValidPayError("rail_unreachable", "Could not reach the KeyHalve rail", { cause });
@@ -157,10 +242,18 @@ export async function fetchRailPiece(
   }
 
   // ── M2 content binding (additive). If the response advertises a binding in ANY
-  //    way, enforce ALL of it — a partially-present binding is malformed, so a
-  //    stripped/garbled binding can never quietly degrade to custody-only. ──
+  //    way, enforce ALL of it — a partially-present binding is malformed. An
+  //    answer with EVERY binding field removed looks like an older v1-only
+  //    piece: it is refused when the API says rail_binding, and otherwise
+  //    reported as "custody_only" (never as the same ok as "content_bound"). ──
   const claimsBinding =
     sigV === 2 || json.commitment !== undefined || json.commitment_sig !== undefined;
+  if (requireBinding && (sigV !== 2 || json.commitment === undefined || json.commitment_sig === undefined)) {
+    throw new ValidPayError(
+      "rail_binding_missing",
+      "This document was sealed with a content-bound rail piece, but the rail's answer carries no content binding. Treat this document as not genuine.",
+    );
+  }
   if (claimsBinding) {
     if (typeof json.commitment !== "string" || !COMMITMENT_HEX_RE.test(json.commitment)) {
       throw new ValidPayError("rail_malformed", "Malformed rail response: commitment binding without a valid commitment");
@@ -192,5 +285,5 @@ export async function fetchRailPiece(
     }
   }
 
-  return json.piece;
+  return { piece: json.piece, binding: claimsBinding ? "content_bound" : "custody_only" };
 }

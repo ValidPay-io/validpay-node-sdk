@@ -1,7 +1,7 @@
 /**
  * smart-place driver (SDK half): turn a PDF's pages into obstacle boxes and
  * run the shared chooseClearRect contract over them — ALL LOCALLY. The
- * document bytes never leave this process; the server never sees the page.
+ * document bytes never leave this process; the page is analysed here, not on a server.
  *
  * `pdfjs-dist` is an OPTIONAL peer dependency (same pattern as `pdf-lib` /
  * `qrcode`): it is loaded lazily and only needed when a caller asks for
@@ -117,10 +117,24 @@ interface PdfJsEntryLike extends PdfJsModuleLike {
     useSystemFonts?: boolean;
     isEvalSupported?: boolean;
     disableFontFace?: boolean;
+    verbosity?: number;
   }): PdfJsLoadingTaskLike;
 }
 
-async function loadPdfjs(): Promise<PdfJsEntryLike> {
+/** pdf.js on this PDF, for reading only. */
+export function openPdf(pdfjs: PdfJsEntryLike, pdf: Uint8Array): PdfJsLoadingTaskLike {
+  return pdfjs.getDocument({
+    // pdf.js may transfer the buffer to its worker — hand it a copy.
+    data: new Uint8Array(pdf),
+    useSystemFonts: true,
+    isEvalSupported: false,
+    disableFontFace: true,
+    // Its warnings (a font it has no file for...) are nothing to the caller's console.
+    verbosity: 0,
+  });
+}
+
+export async function loadPdfjs(): Promise<PdfJsEntryLike> {
   // Legacy build first: it is the plain-Node-compatible entry. The standard
   // build is the fallback for bundled/browser environments.
   try {
@@ -174,13 +188,7 @@ export async function extractAutoObstacles(
   let task: PdfJsLoadingTaskLike;
   let doc: PdfJsDocumentLike;
   try {
-    // pdf.js may transfer the buffer to its worker — hand it a copy.
-    task = pdfjs.getDocument({
-      data: new Uint8Array(pdf),
-      useSystemFonts: true,
-      isEvalSupported: false,
-      disableFontFace: true,
-    });
+    task = openPdf(pdfjs, pdf);
     doc = await task.promise;
   } catch (cause) {
     throw new ValidPayError(
@@ -246,7 +254,9 @@ export async function computeAutoPlacements(
 ): Promise<AutoPlacementDecision[]> {
   const geoms = await extractAutoObstacles(pdf, pages);
   return geoms.map((g) => ({
-    ...chooseClearRect(g.obstacles, g.pageWidthPt, g.pageHeightPt, opts),
+    // The line's strip is kept clear too (smartPlace.ts captionStrip): the
+    // decision's captionWhere says where the line goes.
+    ...chooseClearRect(g.obstacles, g.pageWidthPt, g.pageHeightPt, { ...opts, captionStrip: true }),
     page: g.page,
     obstacleCount: g.obstacles.length,
   }));
@@ -318,7 +328,7 @@ function widthLadder(hi: number, lo: number): number[] {
 }
 
 /**
- * LOGO-AWARE, SIZE-ADAPTIVE placement (Mike, Prompt 159): "each document is
+ * LOGO-AWARE, SIZE-ADAPTIVE placement (Prompt 159): "each document is
  * different — size it properly and place it properly; go as large as the clear
  * space allows so the logo shows when there's room, shrink only when cramped."
  *
@@ -378,6 +388,7 @@ export function chooseGrowToFit(
       minWidthPt: w,
       marginPt,
       clearancePt,
+      captionStrip: true,
     });
     if (r.fallback) return null;
     if (preferredOnly && r.anchorTried !== preferredAnchor) return null;
@@ -417,6 +428,7 @@ export function chooseGrowToFit(
     minWidthPt,
     marginPt,
     clearancePt,
+    captionStrip: true,
   });
   return { ...forced, shrunk: forced.widthPt < opts.logoTargetPt, logoFit: false };
 }

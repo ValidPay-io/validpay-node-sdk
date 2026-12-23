@@ -163,7 +163,9 @@ describe("sidecar-certificate seal (non-stampable originals)", () => {
       expect(text).toContain(fileName);
       expect(text).toContain("MD Motors");
       expect(text).toContain("DOC-77");
-      expect(text).toMatch(/SCAN TO VERIFY/i);
+      // The one line under the QR (tests/qrCaption.test.ts), and no second one.
+      expect(text).toContain("verify.keyhalve.com");
+      expect(text).not.toMatch(/SCAN TO VERIFY/i);
     },
   );
 
