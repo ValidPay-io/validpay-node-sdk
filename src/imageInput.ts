@@ -106,7 +106,7 @@ function matchAt(bytes: Uint8Array, offset: number, marker: number[]): boolean {
 }
 
 /** `%PDF-` within the first 1 KB (the spec tolerates a small preamble, and so
- *  does pdf-lib). */
+ *  does pdf-lib). To be asked last: a ZIP, or a picture, can have a whole PDF in it. */
 function looksLikePdf(bytes: Uint8Array): boolean {
   const marker = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
   const limit = Math.min(bytes.length, 1024);
@@ -122,7 +122,6 @@ function looksLikePdf(bytes: Uint8Array): boolean {
  */
 export function detectInputType(bytes: Uint8Array): DetectedInputType {
   if (bytes.length < 4) return "unknown";
-  if (looksLikePdf(bytes)) return "pdf";
   // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (matchAt(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "png";
   // JPEG: FF D8 FF
@@ -141,7 +140,7 @@ export function detectInputType(bytes: Uint8Array): DetectedInputType {
   if (matchAt(bytes, 4, [0x66, 0x74, 0x79, 0x70])) return "heic";
   // ZIP local header "PK\x03\x04" → Office Open XML (docx/xlsx/pptx) & friends.
   if (matchAt(bytes, 0, [0x50, 0x4b, 0x03, 0x04])) return "office-zip";
-  return "unknown";
+  return looksLikePdf(bytes) ? "pdf" : "unknown";
 }
 
 /** A short, human label for a detected type (for tool reports). */
