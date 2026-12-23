@@ -33,8 +33,9 @@ export const TIFF_ALL_PAGES_MAX_STRIPS = 1_000_000;
 export const TIFF_ALL_PAGES_MAX_BYTES = 1024 ** 3;
 /** The most bytes of a page's colour profile (those of printing presses have up to some 3 MB). */
 export const TIFF_PROFILE_MAX_BYTES = 4 * 1024 ** 2;
-/** The most bytes of the tables that the strips of a page in JPEG share: one part of a JPEG has no more. */
-export const TIFF_JPEG_TABLES_MAX_BYTES = 64 * 1024;
+/** The most bytes of the tables that the strips of a page in JPEG share: four of some 130 and eight of
+ *  some 270 are all that a JPEG can have. */
+export const TIFF_JPEG_TABLES_MAX_BYTES = 8 * 1024;
 /** The most bytes of the PDF: the API takes a commit of 40 MB, with the file in base64 in it. */
 export const TIFF_MAX_PDF_BYTES = 28 * 1024 * 1024;
 export const tiffTooLarge = () =>
@@ -51,6 +52,7 @@ export type SharpForPages = (
   options?: { animated?: boolean; limitInputPixels?: number },
 ) => SharpPicture;
 interface SharpPicture {
+  metadata(): Promise<{ icc?: Uint8Array }>;
   rotate(): SharpPicture;
   flatten(options: { background: string }): SharpPicture;
   removeAlpha(): SharpPicture;
@@ -100,7 +102,7 @@ interface TiffPage extends Size {
   grey: boolean;
   /** A channel beside its colours says how much of the page it covers. */
   covers: boolean;
-  /** Shades or colours of 16 bits, and a colour profile says what they mean. (For four inks sharp goes by it as it should.) */
+  /** Its colours or shades have 16 bits, and a colour profile says what they mean. */
   deep: boolean;
   /** What is across in the file is down when it is seen. */
   onItsSide: boolean;
@@ -142,7 +144,7 @@ class TiffFile {
  *  In a form that is not expected there, as a signed number or as two where one belongs, it
  *  refuses the file. */
 class Header implements Size {
-  private readonly entries = new Map<number, { type: number; many: number; at: number }>();
+  private readonly entries = new Map<number, { type: number; many: number; at: number; twice: boolean }>();
   /** Where in the file the next one begins; 0: this is the last. */
   readonly next: number;
   readonly width: number;
@@ -155,8 +157,7 @@ class Header implements Size {
     file.take("entries", 1 + many);
     for (let entry = at + 2; entry < at + 2 + 12 * many; entry += 12) {
       const tag = file.number(entry, 2);
-      // (Of two with the same number the first counts, as for sharp.)
-      if (!this.entries.has(tag)) this.entries.set(tag, { type: file.number(entry + 2, 2), many: file.number(entry + 4, 4), at: entry + 8 });
+      this.entries.set(tag, { type: file.number(entry + 2, 2), many: file.number(entry + 4, 4), at: entry + 8, twice: this.entries.has(tag) });
     }
     this.next = file.number(at + 2 + 12 * many, 4);
     this.width = this.one(256);
@@ -173,6 +174,7 @@ class Header implements Size {
   private values(tag: number, types: number[]): { type: number; many: number; at: number } | undefined {
     const said = this.entries.get(tag);
     if (!said) return undefined;
+    if (said.twice) refuse(`${tag} is said twice`); // Some programs go by the first, others by the last.
     if (!types.includes(said.type)) refuse(`the type of ${tag}`);
     return { ...said, at: BYTES[said.type]! * said.many > 4 ? this.file.number(said.at, 4) : said.at };
   }
@@ -236,6 +238,35 @@ const COLOURS: Record<number, { channels: number; bits: number[] }> = {
 const FAX = [2, 3, 4], LZW = 5, JPEG = 7, DEFLATE = [8, 32946];
 const PACKINGS = [1, ...FAX, LZW, JPEG, ...DEFLATE, 32773];
 
+/**
+ * What a strip's (or tile's) JPEG says of itself: a picture of this size and of so many channels, of 8 bits,
+ * all in one scan, packed in the usual way (a frame FF C0 or FF C1). The library believes it, whatever the
+ * page's header says, and keeps a picture of several scans whole until the last: a few KB could ask for
+ * gigabytes. It refuses such a strip as well, but only when it is done with it.
+ */
+function isPlainJpeg(strip: Buffer, { width, height }: Size, channels: number): boolean {
+  let framed = false;
+  if (strip.length < 2 || strip.readUInt16BE(0) !== 0xffd8) return false;
+  for (let at = 2, part = 0; part < 100 && at + 10 <= strip.length; part++, at += 2 + strip.readUInt16BE(at + 2)) {
+    const mark = strip.readUInt16BE(at);
+    if (mark === 0xffda) return framed && strip[at + 4] === channels; // Here its first scan begins.
+    if (mark === 0xffc0 || mark === 0xffc1) {
+      framed = strip[at + 4] === 8 && strip.readUInt16BE(at + 5) === height && strip.readUInt16BE(at + 7) === width && strip[at + 9] === channels;
+      if (!framed) return false;
+    } else if (![0xffc4, 0xffdb, 0xffdd, 0xfffe].includes(mark) && (mark & 0xfff0) !== 0xffe0) return false; // Tables, words, and nothing else.
+  }
+  return false;
+}
+
+/** Whether a colour profile has steps in a row (its tags D2B0 to B2D3), which scanners and image programs do
+ *  not write. The library puts them together so slowly that 80 KB of them took it 9 s (measured). */
+export function hasSteps(profile: Uint8Array): boolean {
+  const said = Buffer.from(profile.buffer, profile.byteOffset, profile.byteLength);
+  const end = Math.min(said.length - 12, said.length < 132 ? 0 : 132 + 12 * (said.readUInt32BE(128) - 1));
+  for (let at = 132; at <= end; at += 12) if (/^(D2B|B2D)/.test(said.toString("latin1", at, at + 3))) return true;
+  return false;
+}
+
 /** A field of a header that is written here. (A RATIONAL is two numbers.) */
 type Field = [tag: number, type: number, values: number[] | Buffer];
 const sizeOf = ([, type, values]: Field): number => values.length * (Buffer.isBuffer(values) ? 1 : type === SHORT ? 2 : 4);
@@ -292,6 +323,11 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
   if (lengths.some((length, n) => length === 0 || places[n]! + length > file.bytes.length)) refuse("a strip that is not in the file");
   const packed = lengths.reduce((sum, length) => sum + length, 0);
   if (packed > file.bytes.length) refuse("strips that are longer than the file");
+  const strip = (n: number) => file.bytes.subarray(places[n], places[n]! + lengths[n]!);
+  const all = (are: (strip: Buffer, n: number) => boolean) => places.every((_, n) => are(strip(n), n));
+  if (packing === JPEG && !all((one, n) => isPlainJpeg(one, { width: across, height: tiled ? down : Math.min(down, height - n * down) }, channels))) refuse("a JPEG that is not as its strip");
+  // LZW as it was before 1992, by its first bits: the library reads it in another, slow way, and refuses it then.
+  if (packing === LZW && !all((one) => one[0] !== 0 || (one[1]! & (fill === 1 ? 1 : 128)) === 0)) refuse("LZW in the older way");
 
   const resolution = (tag: number): Field[] => {
     const said = header.ratio(tag);
@@ -302,6 +338,7 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
     const said = header.raw(tag, atMost);
     return said ? [[tag, UNDEFINED, said]] : [];
   };
+  const tables = packing === JPEG ? raw(347, TIFF_JPEG_TABLES_MAX_BYTES) : [];
   const fields: Field[] = [
     [256, LONG, [width]],
     [257, LONG, [height]],
@@ -318,7 +355,7 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
     ...(colours === 3 ? ([[320, SHORT, header.whole(320, 3 * 2 ** bits) ?? refuse("the colours that it lists")]] as Field[]) : []),
     ...(packing === 3 ? number(292, LONG) : packing === 4 ? number(293, LONG) : []),
     ...(packing === LZW || DEFLATE.includes(packing) ? number(317, SHORT) : []),
-    ...(packing === JPEG ? raw(347, TIFF_JPEG_TABLES_MAX_BYTES) : []),
+    ...tables,
     ...(colours === 6 && header.has(530) ? ([[530, SHORT, header.whole(530, 2)!]] as Field[]) : []),
     ...raw(34675, TIFF_PROFILE_MAX_BYTES), // Its colour profile.
     ...resolution(282),
@@ -326,7 +363,9 @@ function pageIn(file: TiffFile, header: Header): TiffPage {
     ...number(296, SHORT),
   ];
   if (![1, 2].includes(header.one(317, 1))) refuse("fractions"); // 2: each number as its difference from the one before it.
-  file.take("bytes", packed + fields.reduce((sum, field) => sum + sizeOf(field), 0));
+  if (fields.some(([tag, , said]) => tag === 34675 && hasSteps(said as Buffer))) refuse("a colour profile of many steps");
+  // (The tables of a JPEG are read again for each of its strips.)
+  file.take("bytes", packed + fields.reduce((sum, field) => sum + sizeOf(field), 0) + tables.reduce((sum, field) => sum + strips * sizeOf(field), 0));
 
   const unit = header.one(296, 2); // 2 the inch, 3 the centimetre, 1 nothing.
   if (![1, 2, 3].includes(unit)) refuse("the unit of its resolution");
@@ -405,7 +444,7 @@ export function tiffPages(bytes: Buffer): TiffPage[] {
     const picture = read(at);
     for (const place of picture.under()) {
       const small = read(place);
-      if (!small.copy || !isCopyOf(small, picture)) refuse("a page has another picture under it");
+      if (!small.copy || !isCopyOf(small, picture) || small.next !== 0 || small.has(330)) refuse("a page has another picture under it");
     }
     pictures.push(picture);
   }
@@ -496,6 +535,7 @@ async function addPage(
   };
   // sharp goes by a page's colour profile, but not as it should when the numbers have 16 bits: of colours it
   // gives those of another screen (P3), and red comes out paler; of shades it does not look at it. So to 8 bits first.
+  // (Not four inks: with their profile it does right, and in two steps it would go by its own.)
   const picture = plain(deep ? await plain(alone()).keepIccProfile().tiff({ compression: "none" }).toBuffer() : alone());
   const { data, info } = await picture.raw({ depth: "uchar" }).toBuffer({ resolveWithObject: true });
   if (info.width !== seen.width || info.height !== seen.height || info.channels !== (grey ? 1 : 3)) refuse("a page is not what its header says");

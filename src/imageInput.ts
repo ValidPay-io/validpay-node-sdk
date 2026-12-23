@@ -27,7 +27,7 @@
  */
 
 import { photoAsPdf, type PdfLibForPhotos } from "./photoPage.js";
-import { tiffAsPdf, tiffTooLarge, type PdfLibForPages, type SeenPage, type SharpForPages } from "./tiffPages.js";
+import { hasSteps, tiffAsPdf, tiffTooLarge, type PdfLibForPages, type SeenPage, type SharpForPages } from "./tiffPages.js";
 import { ValidPayError } from "./types.js";
 
 /** What the magic bytes say the input actually is. */
@@ -105,13 +105,17 @@ function matchAt(bytes: Uint8Array, offset: number, marker: number[]): boolean {
   return true;
 }
 
-/** `%PDF-` within the first 1 KB (the spec tolerates a small preamble, and so
- *  does pdf-lib). To be asked last: a ZIP, or a picture, can have a whole PDF in it. */
+/** `%PDF-` within the first 1 KB, and nothing but text before it (the spec tolerates a small
+ *  preamble, and so does pdf-lib). Other bytes there begin a file of another kind, which has a
+ *  PDF in it, or several: an archive, an envelope with a signature. To be asked last: a
+ *  picture can have a whole PDF in it, too. */
 function looksLikePdf(bytes: Uint8Array): boolean {
   const marker = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
   const limit = Math.min(bytes.length, 1024);
   for (let i = 0; i + marker.length <= limit; i++) {
     if (matchAt(bytes, i, marker)) return true;
+    // Of the control characters a tab, the ends of lines and pages, and what a printer's job begins with.
+    if (bytes[i]! < 0x20 && ![0x09, 0x0a, 0x0c, 0x0d, 0x1b].includes(bytes[i]!)) return false;
   }
   return false;
 }
@@ -277,6 +281,14 @@ function undecodable(format: DetectedInputType, cause: unknown): ValidPayError {
   );
 }
 
+/** The (first) image of a file as sharp reads it, turned as the file says it is meant to be seen: a PNG. */
+async function throughSharp(sharp: SharpForPages, bytes: Uint8Array): Promise<Uint8Array> {
+  const image = sharp(bytes, { animated: false });
+  const { icc } = await image.metadata();
+  if (icc && hasSteps(icc)) throw new Error("a colour profile of many steps");
+  return new Uint8Array(await image.rotate().png().toBuffer());
+}
+
 /** A PDF of one page with the PNG over the whole of it. (Its pixels alone go into it.) */
 async function pngAsPdf(bytes: Uint8Array, { PDFDocument }: PdfLibLike): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -300,7 +312,7 @@ async function embedImageAsPdf(
     // rescue it through sharp if that peer happens to be here, otherwise a clear error.
     try {
       const sharp = await loadSharp(format);
-      return await pngAsPdf(new Uint8Array(await sharp(bytes).rotate().png().toBuffer()), pdfLib);
+      return await pngAsPdf(await throughSharp(sharp, bytes), pdfLib);
     } catch {
       throw undecodable(format, cause);
     }
@@ -342,12 +354,11 @@ export async function normalizeToPdf(bytes: Uint8Array): Promise<Uint8Array> {
         );
       });
     }
-    // `animated: false` keeps only the first frame of a GIF; `rotate()` turns the
-    // image as its file says it is meant to be seen. All in memory — Buffer in, Buffer out.
-    const png = await sharp(bytes, { animated: false }).rotate().png().toBuffer().catch((cause: unknown) => {
+    // (Of a GIF its first frame.) All in memory — Buffer in, Buffer out.
+    const png = await throughSharp(sharp, bytes).catch((cause: unknown) => {
       throw undecodable(type, cause);
     });
-    return embedImageAsPdf(new Uint8Array(png), "png");
+    return embedImageAsPdf(png, "png");
   }
   throw unsupported(type);
 }
