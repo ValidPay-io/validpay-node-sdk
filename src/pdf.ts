@@ -30,7 +30,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
-import { closeWhatIsLeftOpen, type LibOfSteps, type PageWithSteps } from "./closePage.js";
+import { closeWhatIsLeftOpen, giveItsOwnList, type LibOfSteps, type PageWithSteps } from "./closePage.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
 import { QR_CAPTION, placeQrCaption, qrCaptionSize } from "./qrCaption.js";
 
@@ -357,6 +357,7 @@ export async function embedQr(
   // size; the mark's geometry is parsed back out of the contract's own SVG so
   // this stays pixel-consistent with the console/website/checkbooks renderers.
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
+  giveItsOwnList(pdfLib, page);
   closeWhatIsLeftOpen(pdfLib, page);
   drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
   const font = await doc.embedFont(pdfLib.StandardFonts.Helvetica);

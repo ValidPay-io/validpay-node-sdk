@@ -25,7 +25,9 @@
  *     nick about 2 pt of hanging letters, Command's read of the caption
  *     strip, Dec 22); the QR's own clearance does not, exactly as before
  *     (the second read of the strip, S-1: the boxes themselves stay as
- *     live has them).
+ *     live has them). A run that does not read level on the page as shown
+ *     (up the margin, or on a page that is turned) is boxed whole, its
+ *     hanging letters with it.
  *   - IMAGES: paintImageXObject / paintInlineImageXObject /
  *     paintJpegXObject / paintImageMaskXObject / paintSolidColorImageMask
  *     from getOperatorList — the CTM-transformed unit square's bounding
@@ -261,6 +263,10 @@ export async function extractPageObstacles(
   const viewport = page.getViewport({ scale: 1 });
   const pageW = viewport.width;
   const pageH = viewport.height;
+  // The viewport's own turn, and the points one unit of the sheet is long.
+  const across = viewport.transform[0] ?? 1;
+  const aslant = viewport.transform[1] ?? 0;
+  const unit = Math.abs(across) + Math.abs(aslant);
   const out: ObstacleBox[] = [];
 
   const push = (b: ObstacleBox): void => {
@@ -283,10 +289,30 @@ export async function extractPageObstacles(
     if (typeof run.str !== "string" || run.str.trim().length === 0) continue;
     if (!run.transform || typeof run.width !== "number") continue;
     const tx = pdfjs.Util.transform(viewport.transform, run.transform);
+    const a0 = tx[0] ?? 0;
+    const a1 = tx[1] ?? 0;
     const a2 = tx[2] ?? 0;
     const a3 = tx[3] ?? 0;
     const fontHeight = Math.sqrt(a2 * a2 + a3 * a3);
     if (!Number.isFinite(fontHeight) || fontHeight <= 0) continue;
+    const length = run.width * unit;
+    const descentPt = fontHeight * descentOf(textContent.styles, run.fontName);
+    if (!(a0 > 0 && a3 < 0 && Math.abs(a1) * length <= a0)) {
+      // Not level as shown (more than a point up or down over its length):
+      // from the run's start along its own baseline, and its letters' height
+      // to their own side of it. Until Dec 23 it was boxed as if it read
+      // level, so a line up the margin counted as a few points of it.
+      const along = Math.sqrt(a0 * a0 + a1 * a1);
+      const b = transformedBounds(
+        [a0 / along, a1 / along, a2 / fontHeight, a3 / fontHeight, tx[4] ?? 0, tx[5] ?? 0],
+        0,
+        -descentPt,
+        length,
+        fontHeight,
+      );
+      push({ x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY });
+      continue;
+    }
     push({
       x: tx[4] ?? 0,
       // tx[5] is the BASELINE y in viewport space; approximate the top
@@ -294,9 +320,9 @@ export async function extractPageObstacles(
       // the box ends at the baseline, as live, and its hanging letters
       // reach descentPt further (the line's strips count them).
       y: (tx[5] ?? 0) - fontHeight,
-      width: run.width,
+      width: length,
       height: fontHeight,
-      descentPt: fontHeight * descentOf(textContent.styles, run.fontName),
+      descentPt,
     });
   }
 
@@ -325,9 +351,6 @@ export async function extractPageObstacles(
   // something in the way). On any other page the transform is
   // [1, 0, 0, -1, 0, pageH], and the box is the one it always was, to the last
   // digit: hence the sides from the rect itself.
-  const across = viewport.transform[0] ?? 1;
-  const aslant = viewport.transform[1] ?? 0;
-  const unit = Math.abs(across) + Math.abs(aslant);
   const pushUserRect = (
     minX: number,
     minY: number,

@@ -72,6 +72,14 @@ function drawingOf(lib: LibOfSteps, { node }: PageWithSteps): Uint8Array {
   return Buffer.concat(parts);
 }
 
+/** Pages can share one list of pieces, and pdf-lib adds its own to the list it finds:
+ *  what is drawn on one of them would be on all. So the page gets a list of its own.
+ *  Before anything is drawn on it. */
+export function giveItsOwnList(lib: LibOfSteps, { node }: PageWithSteps): void {
+  const contents = node.Contents();
+  if (contents instanceof lib.PDFArray) node.set(lib.PDFName.of("Contents"), node.context.obj(contents.asArray()));
+}
+
 /** Make the page close what it opens, and nothing more. Before anything is drawn on it. */
 export function closeWhatIsLeftOpen(lib: LibOfSteps, page: PageWithSteps): void {
   let drawing: Uint8Array;

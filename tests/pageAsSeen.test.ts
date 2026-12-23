@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { decodePDFRawStream, PDFDocument, PDFName, PDFRawStream, StandardFonts, type PDFArray } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFRawStream, StandardFonts, type PDFArray } from "pdf-lib";
 import QRCode from "qrcode";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ValidPayClient } from "../src/client.js";
@@ -429,6 +429,85 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       const [d] = autoPlacement!;
       expect(d!.fallback, name).toBe(false);
       expect(d!.x + d!.widthPt <= s.seen[0] - 105 || d!.y + d!.widthPt <= s.seen[1] - 95, `${name}: the QR at ${d!.x}, ${d!.y} keeps off the picture`).toBe(true);
+    }
+  });
+
+  for (const name of ["a plain Letter page", "turned 90", "turned 180", "turned 270", "a sheet that begins at 1000, -200", "a unit of its own, two points long"]) {
+    it(`${name}: a line of text counts where it is shown, whichever way it reads`, async () => {
+      const file = pdfOf([sheet(name)]);
+      const task = pdfjs.getDocument({ data: file.slice(), isEvalSupported: false, verbosity: 0 });
+      const view = (await (await task.promise).getPage(1)).getViewport({ scale: 1 });
+      const unit = Math.hypot(view.transform[0]!, view.transform[1]!);
+      const doc = await PDFDocument.load(file);
+      const font = await doc.embedFont(StandardFonts.Helvetica);
+      /** Ten units high, its baseline from this spot of the page as shown, turned so far to the left for the reader. */
+      const write = (x: number, y: number, left: number) => {
+        const [px, py] = view.convertToPdfPoint(x, y) as [number, number];
+        doc.getPage(0).drawText("mmmmmm", { x: px, y: py, size: 10, font, rotate: degrees(view.rotation + left) });
+      };
+      write(40, 60, 0);
+      write(30, 150, 90);
+      write(60, 150, -90);
+      write(200, 150, 180);
+      write(250, 150, 45);
+      const pdf = await doc.save();
+      await task.destroy();
+
+      const [{ obstacles }] = (await extractAutoObstacles(pdf, [1])) as [{ obstacles: Array<Box & { descentPt?: number }> }];
+      expect(obstacles).toHaveLength(5);
+      const long = 6 * 8.33 * unit;
+      const high = 10 * unit;
+      const under = obstacles[0]!.descentPt!;
+      expect(under, "the letters that hang under the line").toBeGreaterThan(0);
+      const slant = (long + high + under) * Math.SQRT1_2;
+      for (const [i, [what, ...want]] of ([
+        // Down to its baseline, the hanging letters told apart.
+        ["level", 40, 60 - high, long, high],
+        ["up the margin", 30 - high, 150 - long, high + under, long],
+        ["down the margin", 60 - under, 150, high + under, long],
+        ["upside down", 200 - long, 150 - under, long, high + under],
+        ["slanted", 250 - high * Math.SQRT1_2, 150 - (long + high) * Math.SQRT1_2, slant, slant],
+      ] as Array<[string, number, number, number, number]>).entries()) {
+        const box = obstacles[i]!;
+        for (const [k, v] of [box.x, box.y, box.width, box.height].entries()) expect(v, `${what}, number ${k + 1}`).toBeCloseTo(want[k]!, 2);
+      }
+      expect(obstacles.slice(1).map((box) => box.descentPt), "boxed whole").toEqual([undefined, undefined, undefined, undefined]);
+    });
+  }
+
+  it("a line of text up the right margin: the automatic place keeps off all of it", async () => {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    // Its letters stand from 570 to 580 pt across, from 60 to 293 pt above the page's lower edge.
+    doc.addPage([612, 792]).drawText("m".repeat(28), { x: 580, y: 60, size: 10, font, rotate: degrees(90) });
+    const { client } = api();
+    const { autoPlacement } = await client.sealDocument({ file: Buffer.from(await doc.save()), documentType: "invoice", placement: "auto" });
+    const [d] = autoPlacement!;
+    expect(d!.fallback).toBe(false);
+    expect(d!.x + d!.widthPt <= 570 || d!.y + d!.widthPt <= 792 - 293, `the QR at ${d!.x}, ${d!.y}, ${d!.widthPt} wide`).toBe(true);
+  });
+
+  it("pages that share their drawing: the QR is on the page asked for, and on no other", async () => {
+    const doc = await PDFDocument.create();
+    const { context } = doc;
+    const [a, b] = ["0.5 g 100 100 50 50 re f", "0 g 200 300 20 20 re f"].map((steps) => context.register(context.flateStream(steps)));
+    const list = context.register(context.obj([a!, b!]));
+    // One list for two pages, one piece for two, and two lists of the same pieces.
+    for (const contents of [list, list, a!, a!, context.obj([a!, b!]), context.obj([a!, b!])]) doc.addPage([612, 792]).node.set(PDFName.of("Contents"), contents);
+    const pdf = await doc.save();
+    const before = await asShown(pdf);
+    for (const n of [1, 2, 3, 6]) {
+      const pages = await asShown(await embedQr(pdf, { retrievalId: ID, key: KEY, placement: { page: n, anchor: "bottom-right", x: 36, y: 36, width: 60 } }));
+      for (const [i, page] of pages.entries()) {
+        if (i === n - 1) await expectQrBehind(before[i]!, page, cornerOf("bottom-right", [612, 792], 36, 60), URL_OF_IT, `page ${n}`);
+        else expect(page, `page ${i + 1}, the QR being on page ${n}`).toEqual(before[i]);
+      }
+    }
+    // Sealed on every page: each has its own QR, and that one only.
+    const { client } = api();
+    const sealed = await client.sealDocument({ file: Buffer.from(pdf), documentType: "invoice", allPages: true });
+    for (const [i, page] of (await asShown(sealed.sealedPdf)).entries()) {
+      await expectQrBehind(before[i]!, page, cornerOf("bottom-right", [612, 792], 36, 72), sealed.verifyUrl.replace("#", `&p=${i + 1}#`), `page ${i + 1}`);
     }
   });
 

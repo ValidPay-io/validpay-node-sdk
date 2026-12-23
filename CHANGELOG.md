@@ -237,6 +237,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - **PDF pages that leave a graphics state open** (or restore one too many).
   `embedQr()` closes it before it draws. Until now the QR could land elsewhere on
   such a page, in another size, or be clipped away.
+- **PDF pages that share one content list.** The QR for one of them no longer
+  comes out on the others too.
+- `placement: "auto"` keeps off text that runs up or down the page.
 - A QR flush with the page's edge is no longer refused for a rounding error.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates
