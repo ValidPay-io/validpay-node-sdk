@@ -63,13 +63,14 @@ type Box = [number, number, number, number];
 /** The sheet of a page that names none (pdf.js: LETTER_SIZE_MEDIABOX). */
 const LETTER: Box = [0, 0, 612, 792];
 
-/** What pdf-lib reads for an entry of a page; it throws when the viewers' search for it ends in a null. */
-function unlessNull<T>(lib: PageLib, page: PageWithBoxes, entry: string, read: () => T): T {
+/** What pdf-lib reads for an entry of a page; it throws when the viewers' search for the entry finds none, or ends
+ *  in a null. (For a page without a crop pdf-lib gives the sheet, which it looks for past a null.) */
+function asSaid<T>(lib: PageLib, page: PageWithBoxes, entry: string, read: () => T): T {
   let said: unknown;
   page.node.ascend((node) => {
     said ??= node.get(lib.PDFName.of(entry), true);
   });
-  if (said === lib.PDFNull) throw new Error(`${entry} is null`);
+  if (said === undefined || said === lib.PDFNull) throw new Error(`the page has no ${entry}`);
   return read();
 }
 
@@ -86,8 +87,8 @@ function boxOf(read: () => Rect): Box | null {
 
 /** The part of the sheet that is shown. */
 function shownBox(lib: PageLib, page: PageWithBoxes): Box {
-  const sheet = boxOf(() => unlessNull(lib, page, "MediaBox", () => page.getMediaBox())) ?? LETTER;
-  const crop = boxOf(() => unlessNull(lib, page, "CropBox", () => page.getCropBox())) ?? sheet;
+  const sheet = boxOf(() => asSaid(lib, page, "MediaBox", () => page.getMediaBox())) ?? LETTER;
+  const crop = boxOf(() => asSaid(lib, page, "CropBox", () => page.getCropBox())) ?? sheet;
   const both: Box = [Math.max(sheet[0], crop[0]), Math.max(sheet[1], crop[1]), Math.min(sheet[2], crop[2]), Math.min(sheet[3], crop[3])];
   return both[2] > both[0] && both[3] > both[1] ? both : sheet;
 }
@@ -96,7 +97,7 @@ function shownBox(lib: PageLib, page: PageWithBoxes): Box {
 function turnOf(lib: PageLib, page: PageWithBoxes): number {
   let angle = 0;
   try {
-    angle = unlessNull(lib, page, "Rotate", () => page.getRotation().angle);
+    angle = asSaid(lib, page, "Rotate", () => page.getRotation().angle);
   } catch {
     return 0; // not a number, or null
   }
