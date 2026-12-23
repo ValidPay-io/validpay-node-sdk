@@ -558,6 +558,9 @@ export async function sealDocumentWithHttp(
     validUntilIso = new Date(t).toISOString();
   }
 
+  if (params.tenant === "") {
+    throw new ValidPayError("invalid_argument", "tenant must be non-empty when given");
+  }
   const rawBytes = await loadFileBytes(params.file);
 
   // Route by the input's TRUE type (magic bytes, not the filename):
@@ -611,7 +614,7 @@ export async function sealDocumentWithHttp(
   const canonicalPage = allPages
     ? 1
     : ((autoPlacement !== null ? autoPlacement.page : manualPlacement?.page) ?? 1);
-  if (canonicalPage < 1 || canonicalPage > pageSizes.length) {
+  if (!pageSizes[canonicalPage - 1]) {
     throw new ValidPayError(
       "invalid_argument",
       `placement.page ${canonicalPage} is out of range (document has ${pageSizes.length} page(s))`,

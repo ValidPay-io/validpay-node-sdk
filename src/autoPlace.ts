@@ -27,6 +27,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
+import { checkAnchor } from "./pdf.js";
 import { ValidPayError } from "./types.js";
 
 /** Tuning knobs for auto placement — the shared contract's options. */
@@ -229,9 +230,17 @@ export async function computeAutoPlacements(
   pages: number[],
   opts?: AutoPlacementOptions,
 ): Promise<AutoPlacementDecision[]> {
+  checkAnchor("preferredAnchor", opts?.preferredAnchor);
   const geoms = await extractAutoObstacles(pdf, pages);
+  const place: typeof chooseClearRect = (...asked) => {
+    try {
+      return chooseClearRect(...asked);
+    } catch (cause) {
+      throw new ValidPayError("invalid_argument", (cause as Error).message, { cause });
+    }
+  };
   return geoms.map((g) => ({
-    ...chooseClearRect(g.obstacles, g.pageWidthPt, g.pageHeightPt, opts),
+    ...place(g.obstacles, g.pageWidthPt, g.pageHeightPt, opts),
     page: g.page,
     obstacleCount: g.obstacles.length,
   }));
@@ -293,11 +302,13 @@ function round2(v: number): number {
 }
 
 /** Descending width ladder from `hi` down to `lo` inclusive, step GROW_STEP_PT
- *  (always ending exactly on `lo`). Empty when `hi < lo`. */
-function widthLadder(hi: number, lo: number): number[] {
+ *  (always ending exactly on `lo`). Empty when `hi < lo`. Steps that are wider
+ *  than `most`, the page, are passed over: `hi` may be any number. */
+function widthLadder(hi: number, lo: number, most: number): number[] {
   const out: number[] = [];
   if (hi < lo) return out;
-  for (let w = hi; w > lo + 1e-9; w -= GROW_STEP_PT) out.push(round2(w));
+  const over = Math.max(0, Math.ceil((hi - most) / GROW_STEP_PT));
+  for (let w = hi - over * GROW_STEP_PT; w > lo + 1e-9; w -= GROW_STEP_PT) out.push(round2(w));
   out.push(round2(lo));
   return out;
 }
@@ -333,6 +344,7 @@ export function chooseGrowToFit(
   pageHeightPt: number,
   opts: GrowToFitOptions,
 ): GrowToFitResult {
+  checkAnchor("preferredAnchor", opts.preferredAnchor);
   const preferredAnchor = opts.preferredAnchor ?? "bottom-right";
   const maxWidthPt = opts.maxWidthPt ?? GROW_MAX_WIDTH_PT;
   const minWidthPt = opts.minWidthPt ?? GROW_MIN_WIDTH_PT;
@@ -370,18 +382,20 @@ export function chooseGrowToFit(
   };
 
   // The branded target can't exceed the growth ceiling; when the payload needs
-  // more than `maxWidthPt` for the mark, no achievable size is branded.
-  const brandedFloor = Math.min(opts.logoTargetPt, maxWidthPt);
+  // more than `maxWidthPt` for the mark, no achievable size is branded. (And no
+  // size is under the caller's own smallest.)
+  const brandedFloor = Math.max(minWidthPt, Math.min(opts.logoTargetPt, maxWidthPt));
+  const widest = Math.min(pageWidthPt, pageHeightPt);
   const brandedReachable = opts.logoTargetPt <= maxWidthPt;
 
   if (brandedReachable) {
     // Phase A: branded, preferred corner, largest that fits.
-    for (const w of widthLadder(maxWidthPt, brandedFloor)) {
+    for (const w of widthLadder(maxWidthPt, brandedFloor, widest)) {
       const r = probe(w, true);
       if (r) return { ...r, shrunk: false, logoFit: true };
     }
     // Phase B: branded, any corner.
-    for (const w of widthLadder(maxWidthPt, brandedFloor)) {
+    for (const w of widthLadder(maxWidthPt, brandedFloor, widest)) {
       const r = probe(w, false);
       if (r) return { ...r, shrunk: false, logoFit: true };
     }
@@ -390,7 +404,7 @@ export function chooseGrowToFit(
   // Phase C: plain, largest that fits — strictly below the branded threshold
   // (so decideBrandedQr agrees the mark is off), any corner.
   const plainHi = Math.min(maxWidthPt, round2(opts.logoTargetPt - 0.5));
-  for (const w of widthLadder(plainHi, minWidthPt)) {
+  for (const w of widthLadder(plainHi, minWidthPt, widest)) {
     const r = probe(w, false);
     if (r) return { ...r, shrunk: true, logoFit: false };
   }
@@ -403,5 +417,5 @@ export function chooseGrowToFit(
     marginPt,
     clearancePt,
   });
-  return { ...forced, shrunk: forced.widthPt < opts.logoTargetPt, logoFit: false };
+  return { ...forced, shrunk: forced.widthPt < opts.logoTargetPt, logoFit: forced.widthPt >= opts.logoTargetPt };
 }
