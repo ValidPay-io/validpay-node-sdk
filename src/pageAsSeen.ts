@@ -89,20 +89,21 @@ function turnOf(page: PageWithBoxes): number {
   return angle % 90 === 0 ? ((angle % 360) + 360) % 360 : 0;
 }
 
-/** The page's own unit in points (1 unless it says otherwise). */
-function unitOf(lib: PageLib, page: PageWithBoxes): number {
+/** The page's own unit in points: 1 unless it names one, and 1 when that gives the page no size. */
+function unitOf(lib: PageLib, page: PageWithBoxes, [left, bottom, right, top]: Box): number {
   try {
     const unit = (page.node.lookup(lib.PDFName.of("UserUnit")) as { asNumber(): number }).asNumber();
-    return unit > 0 ? unit : 1;
+    return unit > 0 && Number.isFinite(unit * Math.max(right - left, top - bottom)) ? unit : 1;
   } catch {
     return 1; // none, or not a number
   }
 }
 
 export function pageAsSeen(lib: PageLib, page: PageWithBoxes): PageAsSeen {
-  const [left, bottom, right, top] = shownBox(page);
+  const box = shownBox(page);
+  const [left, bottom, right, top] = box;
   const turn = turnOf(page);
-  const unit = unitOf(lib, page);
+  const unit = unitOf(lib, page, box);
   const onItsSide = turn === 90 || turn === 270;
   const length = (pt: number): number => pt / unit;
   return {

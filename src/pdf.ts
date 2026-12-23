@@ -30,6 +30,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
+import { closeWhatIsLeftOpen, giveItsOwnList, type LibOfSteps, type PageWithSteps } from "./closePage.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
@@ -346,6 +347,8 @@ export async function embedQr(
   // size; the mark's geometry is parsed back out of the contract's own SVG so
   // this stays pixel-consistent with the console/website/checkbooks renderers.
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
+  giveItsOwnList(pdfLib, page);
+  closeWhatIsLeftOpen(pdfLib, page);
   drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
   return doc.save();
 }
@@ -590,6 +593,7 @@ function hexToRgb01(hex: string): [number, number, number] {
 }
 
 interface PdfLibPage extends PageWithBoxes {
+  node: PageWithBoxes["node"] & PageWithSteps["node"];
   drawRectangle: (o: {
     x: number;
     y: number;
@@ -603,7 +607,7 @@ interface PdfLibPage extends PageWithBoxes {
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
-interface PdfLibModule extends PageLib {
+interface PdfLibModule extends PageLib, LibOfSteps {
   PDFDocument: {
     load: (bytes: Uint8Array) => Promise<{
       getPages: () => PdfLibPage[];
