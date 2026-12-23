@@ -53,6 +53,7 @@ import {
   type PageObstacles,
 } from "./autoPlace.js";
 import {
+  checkSeal,
   commitmentHash,
   encryptBytes,
   generateKey,
@@ -569,9 +570,7 @@ export async function sealDocumentWithHttp(
   params: SealDocumentParams,
 ): Promise<SealDocumentResult> {
   // ── Local validation (nothing reserved yet — plain errors) ──────────────
-  if (!params.documentType) {
-    throw new ValidPayError("invalid_argument", "documentType is required");
-  }
+  checkSeal(params);
   const window = validityWindow(params);
 
   const rawBytes = await loadFileBytes(params.file);

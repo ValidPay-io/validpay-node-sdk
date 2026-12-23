@@ -1,5 +1,5 @@
 import { randomBytes, createCipheriv, createDecipheriv, createHash } from "node:crypto";
-import { ValidPayError } from "./types.js";
+import { ValidPayError, type OnBehalfOf } from "./types.js";
 
 const ALGORITHM = "aes-256-gcm";
 const KEY_BYTES = 32;
@@ -103,6 +103,28 @@ export function decrypt(blob: string, key: string, aad?: string): string {
 }
 
 /**
+ * The first line of every road that seals: before anything is sent, or reserved.
+ *
+ * Half of a character is no text: the API would keep another sign in its place. A
+ * document whose type holds one would show another type than was sealed, or, where the
+ * type is bound into the encryption, not open any more; and two customers of a
+ * platform could become one.
+ */
+export function checkSeal(params: { documentType: string; onBehalfOf?: OnBehalfOf }): void {
+  const { documentType, onBehalfOf } = params;
+  if (!documentType) throw new ValidPayError("invalid_argument", "documentType is required");
+  const texts = { documentType, "onBehalfOf.ref": onBehalfOf?.ref, "onBehalfOf.name": onBehalfOf?.name };
+  for (const [name, text] of Object.entries(texts)) {
+    if (/[\ud800-\udfff]/u.test(text ?? "")) {
+      throw new ValidPayError(
+        "invalid_argument",
+        `${name} holds half of a character (a lone surrogate): it must be whole text`,
+      );
+    }
+  }
+}
+
+/**
  * Canonical AAD for AES-GCM metadata binding (Prompt 097 M-5). MUST be
  * byte-identical across every SDK and the website verifier:
  *   - fixed key order (document_type, valid_from, valid_until);
@@ -116,14 +138,6 @@ export function buildAad(
   validFrom?: string | null,
   validUntil?: string | null,
 ): string {
-  // Half of a character is no text: the API would keep another sign in its place, and
-  // no kit could open the document any more.
-  if (/[\ud800-\udfff]/u.test(documentType)) {
-    throw new ValidPayError(
-      "invalid_argument",
-      "documentType holds half of a character (a lone surrogate): it must be whole text",
-    );
-  }
   return JSON.stringify({
     document_type: documentType,
     valid_from: epochMs(validFrom),

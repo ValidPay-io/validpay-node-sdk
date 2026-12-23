@@ -7,6 +7,7 @@ import {
   decryptBytes,
   commitmentHash,
   buildAad,
+  checkSeal,
   splitKey as splitKeyFn,
   combineKeyShares,
   splitKeyPieces,
@@ -143,9 +144,7 @@ export class ValidPayClient {
    * client. Do not use it in new code.
    */
   async createIntent(params: CreateIntentParams): Promise<CreateIntentResult> {
-    if (!params.documentType) {
-      throw new ValidPayError("invalid_argument", "documentType is required");
-    }
+    checkSeal(params);
     validateTimeLock(params.validFrom, params.validUntil);
 
     // ONE-RAIL DEFAULT: no explicit splitKey ⇒ a real 3-of-3 End-Cell seal.
@@ -211,9 +210,7 @@ export class ValidPayClient {
    * Requires the API deployment to have End-Cell issuance enabled.
    */
   async createEndCellIntent(params: EndCellIntentParams): Promise<CreateIntentResult> {
-    if (!params.documentType) {
-      throw new ValidPayError("invalid_argument", "documentType is required");
-    }
+    checkSeal(params);
     validateTimeLock(params.validFrom, params.validUntil);
 
     const holders = params.holders ?? ["keyhalve", "platform"];
@@ -277,9 +274,7 @@ export class ValidPayClient {
    * Seals with End-Cell unless `splitKey` is given (see above).
    */
   async createFileIntent(params: CreateFileIntentParams): Promise<CreateIntentResult> {
-    if (!params.documentType) {
-      throw new ValidPayError("invalid_argument", "documentType is required");
-    }
+    checkSeal(params);
     if (!(params.file instanceof Uint8Array)) {
       throw new ValidPayError("invalid_argument", "file must be a Uint8Array/Buffer");
     }
