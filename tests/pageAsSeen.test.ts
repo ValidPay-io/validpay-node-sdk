@@ -354,17 +354,23 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     const [own, all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
     expect(own.map((piece, n) => same(piece, all[n + 1]!))).toEqual([true, false, true]);
     expect(stepsOf(all[2]!)).toBe("1 w   0 0 10 10 re f");
+    // Also beside a piece in letters: that one is only read.
+    const letters = await packed(`${Buffer.from("1 0 0 1 50 50 cm\n").toString("hex")}>`, { Filter: "ASCIIHexDecode" });
+    const mixed = await piecesOf(await stamped(await drawnPdf(letters, "1 w Q 0 0 10 10 re f\n")));
+    expect([same(mixed[1]!, letters), stepsOf(mixed[2]!)]).toEqual([true, "1 w   0 0 10 10 re f"]);
   });
 
   it("a piece that two pages share is written anew for the page that has nothing to restore there, and for that page alone", async () => {
-    const doc = await PDFDocument.create();
-    const [move, save, shared] = ["1 0 0 1 50 50 cm\n", "q 1 0 0 1 50 50 cm\n", "1 w Q 0 0 10 10 re f\n"].map((steps) => doc.context.register(doc.context.flateStream(steps)));
-    for (const first of [move!, save!]) doc.addPage([612, 792]).node.set(PDFName.of("Contents"), doc.context.obj([first, shared!]));
-    const pdf = await doc.save();
-    const before = await asShown(pdf);
-    const both = await stamped(await stamped(pdf, 1), 2);
-    expect([stepsOf((await piecesOf(both, 0))[2]!), stepsOf((await piecesOf(both, 1))[2]!)]).toEqual(["1 w   0 0 10 10 re f", "1 w Q 0 0 10 10 re f"]);
-    for (const [n, page] of (await asShown(both)).entries()) await expectQrBehind(before[n]!, page, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, `page ${n + 1}`);
+    for (const kind of ["flateStream", "stream"] as const) {
+      const doc = await PDFDocument.create();
+      const [move, save, shared] = ["1 0 0 1 50 50 cm\n", "q 1 0 0 1 50 50 cm\n", "1 w Q 0 0 10 10 re f\n"].map((steps) => doc.context.register(doc.context[kind](steps)));
+      for (const first of [move!, save!]) doc.addPage([612, 792]).node.set(PDFName.of("Contents"), doc.context.obj([first, shared!]));
+      const pdf = await doc.save();
+      const before = await asShown(pdf);
+      const both = await stamped(await stamped(pdf, 1), 2);
+      expect([stepsOf((await piecesOf(both, 0))[2]!), stepsOf((await piecesOf(both, 1))[2]!)], kind).toEqual(["1 w   0 0 10 10 re f", "1 w Q 0 0 10 10 re f"]);
+      for (const [n, page] of (await asShown(both)).entries()) await expectQrBehind(before[n]!, page, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, `${kind}, page ${n + 1}`);
+    }
   });
 
   const STRAY = "1 0 0 1 50 50 cm Q 0 0 10 10 re f";
@@ -424,6 +430,7 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       ["in letters only, with one", ascii85(Buffer.from(STRAY)), { Filter: "ASCII85Decode" }],
       ["17 MB of steps", OPEN.padEnd(17 * 1024 * 1024), {}],
       ["17 MB of steps in 17 KB", deflateSync(OPEN.padEnd(17 * 1024 * 1024)), { Filter: "FlateDecode" }],
+      ["17 MB in 4 MB of letters", `${ascii85(Buffer.from(OPEN.padEnd(36))).slice(0, -2)}${"z".repeat((17 / 4) * 1024 * 1024)}~>`, { Filter: "ASCII85Decode" }],
       ["64 MB in 64 KB", Buffer.concat([Buffer.of(0x78, 0x9c), ...Array.from({ length: 64 }, () => some), Buffer.of(3, 0, 0, 0, 0, 0)]), { Filter: "FlateDecode" }],
     ] as const) {
       const pdf = await drawnPdf(await packed(contents, said as never));
@@ -449,6 +456,10 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     // pdf-lib's own save, the page's pieces, the closing that it lacks if it was read, pdf-lib's own restore, and the QR with its line.
     const large = OPEN.padEnd(17 * 1024 * 1024);
     expect(await sealedPieces(() => []), "nothing before it").toEqual([5]);
+    // What a piece can be at the most is counted only until it is unpacked: here some 20 MB, and 0.1 MB in truth.
+    const usual = Array.from({ length: 20 }, (_, page) => `${OPEN} ${Array.from({ length: 300 }, (_, n) => `${((page + n) * 7919) % 997} ${((page + n) * 6133) % 991} 5 5 re`).join(" ")} f`);
+    expect(usual.reduce((sum, steps) => sum + deflateSync(steps).length * 1032, 0)).toBeGreaterThan(16 * 1024 * 1024);
+    expect(await sealedPieces(({ context }) => usual.map((steps) => [context.register(context.flateStream(steps))])), "20 pages as they usually are").toEqual(Array(21).fill(5));
     expect(await sealedPieces(({ context }) => [[context.register(context.flateStream(large))]]), "17 MB of steps in 17 KB").toEqual([4, 4]);
     expect(await sealedPieces(({ context }) => [[context.register(context.stream(large))]]), "17 MB in the file: nothing is unpacked").toEqual([4, 5]);
     expect(await sealedPieces(({ context }) => [Array(17_000).fill(context.register(context.stream("1 w\n")))]), "a small piece named many thousand times").toEqual([17_003, 4]);
