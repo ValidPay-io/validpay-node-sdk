@@ -11,6 +11,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { decodePDFRawStream, PDFDocument, type PDFArray, type PDFRawStream } from "pdf-lib";
 import QRCode from "qrcode";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ValidPayClient } from "../src/client.js";
@@ -131,6 +132,16 @@ function expectQr(page: Shown, want: { left: number; top: number; size: number }
     for (let c = from; c < from + Math.round(bar.width / pitch); c++) read[row * modules.size + c] = 1;
   }
   expect(Buffer.from(read).equals(Buffer.from(modules.data)), `${what}: every module where the QR has it, upright`).toBe(true);
+  if (marked) {
+    // The mark: a light disc in the middle of the QR, and a dark line down its middle.
+    const [disc, line] = rest.slice(-2) as [Box, Box];
+    for (const [name, part] of Object.entries({ disc, line })) {
+      expect(part.x + part.width / 2, `${what}: the mark's ${name}, across`).toBeCloseTo(want.left + want.size / 2, 1);
+      expect(part.y + part.height / 2, `${what}: the mark's ${name}, down`).toBeCloseTo(want.top + want.size / 2, 1);
+    }
+    expect(disc.width / want.size, `${what}: the mark's disc is a quarter of the QR`).toBeCloseTo(0.266, 2);
+    expect(line.height, `${what}: the mark's line stands upright`).toBeGreaterThan(10 * line.width);
+  }
   return marked;
 }
 
@@ -141,7 +152,7 @@ const cornerOf = (anchor: QrAnchor, [w, h]: [number, number], inset: number, siz
   size,
 });
 
-describe("a QR stands where the page's reader sees it", () => {
+describe("a QR stands where the page's reader sees it", { timeout: 60_000 }, () => {
   for (const s of SHEETS) {
     it(s.name, async () => {
       const pdf = pdfOf([s]);
@@ -172,16 +183,36 @@ describe("a QR stands where the page's reader sees it", () => {
   it("a page that says nothing of itself is drawn on as before: no turn, the same numbers", async () => {
     const plain = SHEETS.filter((s) => s.plain);
     expect(plain).toHaveLength(1);
-    const { PDFDocument, PDFRawStream, decodePDFRawStream, PDFArray } = await import("pdf-lib");
     const stamped = await embedQr(pdfOf(plain), { retrievalId: ID, key: KEY, placement: { anchor: "bottom-right", x: 36, y: 36, width: 72 } });
     const page = (await PDFDocument.load(stamped)).getPage(0);
-    const contents = page.node.Contents() as InstanceType<typeof PDFArray>;
-    const last = contents.lookup(contents.size() - 1);
-    const drawn = Buffer.from(decodePDFRawStream(last as InstanceType<typeof PDFRawStream>).decode()).toString("latin1");
+    const contents = page.node.Contents() as PDFArray;
+    const last = contents.lookup(contents.size() - 1) as PDFRawStream;
+    const drawn = Buffer.from(decodePDFRawStream(last).decode()).toString("latin1");
     const turns = [...drawn.matchAll(/^(\S+) (\S+) (\S+) (\S+) (\S+) (\S+) cm$/gm)].map((m) => m.slice(1, 7).map(Number));
     expect(turns.length).toBeGreaterThan(3);
     for (const [a, b, c, d] of turns) expect([a, b, c, d]).toEqual([1, 0, 0, 1]);
     expect(turns[0]).toEqual([1, 0, 0, 1, 504, 36]);
+  });
+
+  it("the same spots as in the tests of the website's and the API's stampers: an inch at 90 % across and 90 % down", async () => {
+    for (const [left, top, names] of [
+      [514.8, 676.8, ["a plain Letter page", "turned 90", "turned 180", "turned 270"]],
+      [352.8, 126, ["cropped to a check", "cropped and turned 90"]],
+    ] as const) {
+      for (const name of names) {
+        const stamped = await embedQr(pdfOf([sheet(name)]), { retrievalId: ID, key: KEY, placement: { x: left / 72, y: top / 72, width: 1, units: "in" } });
+        const [page] = await asShown(stamped);
+        expectQr(page!, { left, top, size: 72 }, URL_OF_IT, name);
+      }
+    }
+  });
+
+  it("a QR flush with the page's edge is on the page", async () => {
+    const a4 = pdfOf([{ name: "A4", page: "/MediaBox [0 0 595.28 841.89]", seen: [595.28, 841.89] }]);
+    for (const anchor of CORNERS) {
+      const stamped = await embedQr(a4, { retrievalId: ID, key: KEY, placement: { anchor, x: 0, y: 0, width: 26, units: "mm" } });
+      expect((await asShown(stamped))[0]!.shapes.length, anchor).toBeGreaterThan(100);
+    }
   });
 
   it("a place that is off the page shown is refused, though the sheet would have room for it", async () => {
@@ -204,7 +235,7 @@ function api() {
   return { client, asked, committed: () => commit as { qr_placement: { page: number; x: number; y: number; width: number } } };
 }
 
-describe("sealDocument on such pages", () => {
+describe("sealDocument on such pages", { timeout: 60_000 }, () => {
   for (const s of SHEETS) {
     it(`${s.name}: sealed at the default corner and by "auto", and the record says where the QR is seen`, async () => {
       for (const placement of [undefined, "auto"] as const) {
@@ -225,6 +256,20 @@ describe("sealDocument on such pages", () => {
       }
     });
   }
+
+  it("a file of all these pages, stamped on every page: each in its own reader's corner", async () => {
+    for (const placement of [undefined, "auto"] as const) {
+      const { client } = api();
+      const sealed = await client.sealDocument({ file: Buffer.from(pdfOf(TOGETHER)), documentType: "invoice", allPages: true, ...(placement ? { placement } : {}) });
+      const pages = await asShown(sealed.sealedPdf);
+      for (const [i, s] of TOGETHER.entries()) {
+        const auto = sealed.autoPlacement?.[i];
+        const want = auto ? { left: auto.x, top: auto.y, size: auto.widthPt } : cornerOf("bottom-right", s.seen, 36, 72);
+        if (auto) expect([auto.page, auto.x + auto.widthPt, auto.y + auto.widthPt], s.name).toEqual([i + 1, s.seen[0] - 18, s.seen[1] - 18]);
+        expectQr(pages[i]!, want, sealed.verifyUrl.replace("#", `&p=${i + 1}#`), s.name);
+      }
+    }
+  });
 
   it("a picture in the corner a reader sees: the automatic place keeps off it, turned or cropped", async () => {
     // One black box, 100 x 90 as shown, 5 pt in from the lower right corner as shown.

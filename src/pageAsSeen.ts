@@ -1,7 +1,7 @@
 /**
- * A PDF page as its reader sees it. The same rule as in ValidPay's website and
- * API (their pageAsSeen.ts), so that a seal lands on the same spot wherever it
- * is made; tests/pages-as-seen.json holds them together.
+ * A PDF page as its reader sees it. ValidPay's website and API stamp by the same
+ * rule, so a seal lands on the same spot wherever it is made; the pages of
+ * tests/pages-as-seen.json hold this kit to it.
  *
  * A page can say how it is to be shown: only a part of its sheet (/CropBox, what
  * "crop" in a PDF program writes), turned (/Rotate), in a unit of its own
