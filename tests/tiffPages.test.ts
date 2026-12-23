@@ -604,6 +604,8 @@ describe("each page as a TIFF of its own", () => {
     honest[`${order}: a cover beside shades`] = by([...header(1, 2, 8), [338, 3, [2]]], dots(W * H * 2));
     honest[`${order}: a cover that the colours are mixed with`] = by([...header(2, 4, 8), [338, 3, [1]]], dots(W * H * 4));
     honest[`${order}: two further channels`] = by([...header(2, 5, 8), [338, 3, [0, 0]]], dots(W * H * 5));
+    honest[`${order}: a JPEG in brightness and two differences, all of them for each dot`] = async () =>
+      tiffWith(order, [...header(6, 3, 8, 7), [530, 3, [1, 1]]], [await picture.clone().jpeg({ chromaSubsampling: "4:4:4" }).toBuffer()]);
     honest[`${order}: no word of what its numbers are`] = by([...header(1, 1, 8), [339, 3, [4]]], dots(W * H));
   }
 
@@ -692,6 +694,10 @@ describe("each page as a TIFF of its own", () => {
       ["one byte", grey(Buffer.from([255]))],
     ];
     for (const [what, file] of others) expect(() => tiffPages(file), what).toThrow("a JPEG that is not as its strip");
+    // Four inks: refused for that, though the JPEG is as its strip.
+    const inks = await sharp(dots(W * H * 3), { raw: { width: W, height: H, channels: 3 } }).toColourspace("cmyk").jpeg().toBuffer();
+    expect([inks[at(inks, 0xc0) + 9], inks[at(inks, 0xda) + 4]]).toEqual([4, 4]);
+    expect(() => tiffPages(tiffWith("II", header(5, 4, 8, 7), [inks]))).toThrow("packing 7");
     // (Words of a program that made it are nothing against it, but a hundred parts are more than there honestly are.)
     const words = (many: number) => Buffer.concat([shade.subarray(0, 2), ...Array<Buffer>(many).fill(Buffer.from([255, 0xfe, 0, 6, 1, 2, 3, 4])), shade.subarray(2)]);
     expect(await pagesOf(await normalizeToPdf(grey(words(60))))).toHaveLength(1);
@@ -736,6 +742,7 @@ describe("each page as a TIFF of its own", () => {
     ["bits, and none is there", but(shades, [258, 3, []])],
     ["a unit of its resolution that nobody knows", [...shades, [296, 3, [4]]]],
     ["other bits for each colour", but(colours, [258, 3, [5, 6, 5]]), [dots(W * H * 2)]],
+    ["the third colour with more bits than the others", but(colours, [258, 3, [8, 8, 16]]), [dots(W * H * 4)]],
     ["other bits for the third colour", but(colours, [258, 3, [8, 8, 16]]), [dots(W * H * 4)]],
     ["colours of 4 bits", header(2, 3, 4), [dots((W / 2) * H * 3)]],
     ["fewer strips than its lines need", [...shades, [278, 3, [30]]]],
@@ -758,6 +765,8 @@ describe("each page as a TIFF of its own", () => {
     ["a further channel beside a list of colours", [...header(3, 2, 8), listed(256), [338, 3, [0]]], [dots(W * H * 2)]],
     ["three further channels", [...header(2, 6, 8), [338, 3, [0, 0, 0]]], [dots(W * H * 6)]],
     ["a further channel of a kind that nobody knows", [...header(1, 2, 8), [338, 3, [3]]], [dots(W * H * 2)]],
+    ["a further channel beside shades of 4 bits", [...header(1, 2, 4), [338, 3, [2]]], [dots(W * H)]],
+    ["a cover beside a list of colours", [...header(3, 2, 8), listed(256), [338, 3, [2]]], [dots(W * H * 2)]],
     ["a further channel that is not there", [...shades, [338, 3, [2]]]],
     ["channels in a third order", [...colours, [284, 3, [3]]], [dots(W * H * 3)]],
     ["bits in a third order", [...shades, [266, 3, [3]]]],
