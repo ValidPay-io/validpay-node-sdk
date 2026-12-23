@@ -89,7 +89,23 @@ describe("detectInputType (magic bytes, never the extension)", () => {
     expect(zip.indexOf("%PDF-")).toBeLessThan(100);
     expect([detectInputType(zip), isStampable(zip)]).toEqual(["office-zip", false]); // Sealed whole, with a certificate.
     await expect(normalizeToPdf(zip)).rejects.toMatchObject({ code: "unsupported_file_type" });
-    // A picture with a PDF behind its first bytes is the picture.
+    // So it is with a TAR, in which the first file begins at 512, and with a signed PDF in its envelope.
+    const inTar = (name: string, data: Uint8Array) => {
+      const head = Buffer.alloc(512);
+      head.write(name);
+      head.write("ustar", 257);
+      return Buffer.concat([head, data, Buffer.alloc(512 - (data.length % 512))]);
+    };
+    const tar = Buffer.concat([inTar("first.pdf", pdf), inTar("second.pdf", pdf)]);
+    const signed = Buffer.concat([Buffer.from("3082040006092a864886f70d010702a08203f1", "hex"), pdf]);
+    expect([tar.indexOf("%PDF-"), signed.indexOf("%PDF-")]).toEqual([512, 19]);
+    for (const file of [tar, signed]) expect([detectInputType(file), isStampable(file)]).toEqual(["unknown", false]);
+    // Text before a PDF does not make it another file: a byte order mark, empty lines, a printer's job, what a program said.
+    for (const before of ["\ufeff", "\r\n\t \f\n", "\x1b%-12345X@PJL ENTER LANGUAGE=PDF\r\n", "Warning: \u00e9t\u00e9\n\n"]) {
+      expect(detectInputType(Buffer.concat([Buffer.from(before), pdf])), JSON.stringify(before)).toBe("pdf");
+    }
+    // A picture with a PDF behind its first bytes is the picture, also where these could be text.
+    expect(detectInputType(Buffer.concat([Buffer.from("GIF89a    "), pdf]))).toBe("gif");
     for (const type of ["png", "jpeg", "gif", "webp", "tiff"] as const) {
       expect(detectInputType(Buffer.concat([(await makeImage(type)).subarray(0, 16), pdf])), type).toBe(type);
     }
