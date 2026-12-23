@@ -201,6 +201,9 @@ describe("a photo on its page", () => {
       jpeg.write(name, scan + 5 + 2 * n, "latin1");
     });
     expect((await made(byItself(jpeg))).transform).toBe("<< /ColorTransform 0 >>");
+    // But JFIF's mark goes before their names, in every program.
+    const marked = withParts(jpeg, part(0xe0, "JFIF\0\x01\x02\0\0\x01\0\x01\0\0"));
+    expect((await made(byItself(marked))).transform).toBeNull();
   });
 
   it("one in four inks, for print: as before, but upright", async () => {
