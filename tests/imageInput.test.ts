@@ -135,6 +135,15 @@ describe("normalizeToPdf", () => {
     },
   );
 
+  it.each(["webp", "gif"] as const)("a damaged %s is refused with a code, as a damaged PNG is", async (fmt) => {
+    const img = await makeImage(fmt, 900, 600);
+    await expect(normalizeToPdf(img.subarray(0, 40))).rejects.toMatchObject({
+      name: "ValidPayError",
+      code: "unsupported_file_type",
+      message: expect.stringContaining(`The ${fmt.toUpperCase()} image could not be decoded`),
+    });
+  });
+
   it("rejects HEIC with a clear, non-crashing error naming the supported types", async () => {
     const heic = new Uint8Array([
       0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63,

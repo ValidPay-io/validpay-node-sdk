@@ -48,7 +48,7 @@ const TOO_LARGE = {
   name: "ValidPayError",
   code: "unsupported_file_type",
   message:
-    "This TIFF is too large: at most 5,000 pages, 100 million pixels a page, 500 million pixels in all, and 28 MB as a PDF. " +
+    "This TIFF is too large: at most 1,000 pages, 100 million pixels a page, 500 million pixels in all, and 28 MB as a PDF. " +
     "Scan it at a lower resolution or in black and white, or split it into smaller files.",
 };
 
@@ -89,8 +89,35 @@ describe("a TIFF becomes a PDF of all its pages", { timeout: 60_000 }, () => {
     expect(await shades([page(10), page(10, { ...small, beside: "the older tag" }), page(240)])).toEqual([[10, 850, 1100], [240, 850, 1100]]);
     expect(await shades([page(10, { ...small, beside: 1 }), page(240)])).toEqual([[240, 850, 1100]]);
     expect(await shades([page(10), page(0, { beside: 4 }), page(240), page(0, { beside: 4 })], "MM")).toEqual([[10, 850, 1100], [240, 850, 1100]]);
-    // Every picture says that it stands beside another: all of them, rather than none.
-    expect(await shades([page(10, { beside: 1 }), page(240, { beside: 1 })])).toHaveLength(2);
+    // One that is no smaller than any page is no smaller copy, whatever it says: rather a page twice than one lost.
+    expect(await shades([page(10), page(240, { beside: 1 })])).toEqual([[10, 850, 1100], [240, 850, 1100]]);
+    // And so are pictures that all say that they stand beside another.
+    expect(await shades([page(10, { beside: 1 }), page(120, { ...small, beside: 1 }), page(240, { beside: 4 })])).toHaveLength(3);
+  });
+
+  it("a channel that is neither a colour nor says how much covers what is behind is left away", async () => {
+    // As a film scanner writes infrared, or a program a selection. Taken for a cover, the page would be empty.
+    const red = [200, 10, 20];
+    const of = (...bytes: number[]) => Buffer.from(Array.from({ length: 1200 }, () => bytes).flat());
+    const pages = await pagesOf(await normalizeToPdf(tiffOf([
+      { width: 40, height: 30, is: of(...red, 0), tags: { 338: 0 } },
+      { width: 40, height: 30, is: of(...red, 0, 0), tags: { 338: [2, 0] } },
+      { width: 40, height: 30, is: of(90, 0), tags: { 338: 0 } },
+    ])));
+    expect(pages.map((p) => p.colour)).toEqual(["/DeviceRGB", "/DeviceRGB", "/DeviceGray"]);
+    expect(pages.map((p) => inflateSync(p.bytes).equals(p.colour === "/DeviceGray" ? of(90) : of(...red)))).toEqual([true, true, true]);
+  });
+
+  it("a page whose colours would come out wrong, without a word, is refused", async () => {
+    const white = Buffer.alloc(1200 * 4);
+    for (let n = 0; n < 1200; n++) white.writeFloatLE(1, 4 * n);
+    const fractions = { width: 40, height: 30, is: white, tags: { 258: 32, 262: 1, 277: 1, 338: null, 339: 3 } };
+    const signed = page(100, { tags: { 339: 2 } });
+    // White as brightness 255 and two differences of nothing (128): taken for red, green and blue it is pink.
+    const brightness = { width: 40, height: 30, is: Buffer.alloc(3600, Buffer.from([255, 128, 128])), tags: { 262: 6 } };
+    for (const [n, one] of [fractions, signed, brightness].entries()) {
+      expect(await refusal(normalizeToPdf(tiffOf([page(10), one]))), String(n)).toMatchObject(UNREADABLE);
+    }
   });
 
   it.each([
@@ -169,9 +196,24 @@ describe("a TIFF becomes a PDF of all its pages", { timeout: 60_000 }, () => {
     expect(await pagesOf(await normalizeToPdf(tiffOf([page(10, { under: [1] }), page(120, { under: [1, 1] })])))).toHaveLength(2);
   });
 
+  it("a small file whose headers are made to be read for minutes is refused at once", async () => {
+    // One page, and under it 20,000 pictures whose headers lie in each other: each of them has 4,095 entries.
+    const [pictures, entries] = [20_000, 4_095];
+    const file = tiffOf([page(10, { under: [1, 1] })]);
+    const block = Buffer.concat(Array(pictures + entries + 1).fill(Buffer.from([254, 0, 4, 0, 1, 0, 0, 0, 1, 0, 255, 15])));
+    const places = Buffer.alloc(4 * pictures);
+    for (let n = 0; n < pictures; n++) places.writeUInt32LE(file.length + 10 + 12 * n, 4 * n);
+    const under = file.indexOf(Buffer.from([330 - 256, 1, 4, 0]));
+    file.writeUInt32LE(pictures, under + 4);
+    file.writeUInt32LE(file.length + block.length, under + 8);
+    const began = performance.now();
+    expect(await refusal(normalizeToPdf(Buffer.concat([file, block, places])))).toMatchObject(UNREADABLE);
+    expect(performance.now() - began).toBeLessThan(1_000);
+  });
+
   it("the limits: how many pages, how large one may be, and all of them together", async () => {
-    expect([TIFF_MAX_PAGES, TIFF_PAGE_MAX_PIXELS, TIFF_MAX_PIXELS]).toEqual([5_000, 10_000 * 10_000, 5 * 10_000 * 10_000]);
-    expect(await refusal(normalizeToPdf(tiffOf(Array<TiffPicture>(5_001).fill(bare(1, 1)))))).toMatchObject(TOO_LARGE);
+    expect([TIFF_MAX_PAGES, TIFF_PAGE_MAX_PIXELS, TIFF_MAX_PIXELS]).toEqual([1_000, 10_000 * 10_000, 5 * 10_000 * 10_000]);
+    expect(await refusal(normalizeToPdf(tiffOf(Array<TiffPicture>(1_001).fill(bare(1, 1)))))).toMatchObject(TOO_LARGE);
     expect(await refusal(normalizeToPdf(tiffOf([bare(10_001, 10_000)])))).toMatchObject(TOO_LARGE);
     expect(await refusal(normalizeToPdf(tiffOf([page(10), bare(10_001, 10_000)])))).toMatchObject(TOO_LARGE);
     expect(await refusal(normalizeToPdf(tiffOf([...Array<TiffPicture>(5).fill(bare(10_000, 10_000)), bare(1, 1)])))).toMatchObject(TOO_LARGE);

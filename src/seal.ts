@@ -579,7 +579,7 @@ export async function sealDocumentWithHttp(
 
   // Route by the input's TRUE type (magic bytes, not the filename):
   //   • PDF / image (PNG/JPEG/WebP/TIFF/GIF) → STAMP the QR into the document
-  //     (images are normalized in memory into a single-page PDF first). The
+  //     (images are normalized in memory into a PDF first). The
   //     sealed artifact is a normal sealed PDF — verify/KeyHalve unchanged.
   //   • anything else (Word/Excel/PowerPoint, arbitrary binary) → SIDECAR:
   //     encrypt the ORIGINAL as-is and carry the QR on a generated certificate
@@ -588,7 +588,7 @@ export async function sealDocumentWithHttp(
   if (!isStampable(rawBytes)) {
     return sealSidecarWithHttp(http, params, rawBytes, window);
   }
-  // Stampable: normalize an image into a single-page PDF (PDF passes through).
+  // Stampable: normalize an image into a PDF (a PDF passes through).
   const bytes = await normalizeToPdf(rawBytes);
 
   const rawPlacement = params.placement ?? DEFAULT_SEAL_PLACEMENT;

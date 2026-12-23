@@ -40,11 +40,11 @@ export type DetectedInputType =
   | "office-zip"
   | "unknown";
 
-/** Image types normalized to a single-page PDF before sealing. */
+/** Image types normalized to a PDF before sealing: of one page, a TIFF of all its pages. */
 export const SUPPORTED_IMAGE_TYPES = ["png", "jpeg", "webp", "tiff", "gif"] as const;
 
-/** Types the seal STAMPS a QR into directly (PDF, or an image via a one-page
- *  PDF). Anything else is sealed via the sidecar certificate. */
+/** Types the seal STAMPS a QR into directly (PDF, or an image via a PDF). Anything
+ *  else is sealed via the sidecar certificate. */
 export const STAMPABLE_TYPES: ReadonlySet<DetectedInputType> = new Set<DetectedInputType>([
   "pdf",
   ...SUPPORTED_IMAGE_TYPES,
@@ -195,7 +195,9 @@ async function loadSharp(type: DetectedInputType): Promise<SharpForPages> {
     throw new ValidPayError(
       "missing_dependency",
       `Sealing ${describeInputType(type)}s needs the optional 'sharp' dependency, which is not ` +
-        `available in this environment. Install it (npm i sharp), convert the image to PNG or JPEG ` +
+        `available in this environment. Install it (npm i sharp), ` +
+        // (A PNG or JPEG holds one page.)
+        `${type === "tiff" ? "save the file as a PDF" : "convert the image to PNG or JPEG"} ` +
         `first, or seal it through the dashboard wizard.`,
       { cause },
     );
@@ -261,6 +263,15 @@ function pageSizeForTiffPage({ width, height, printed }: TiffPage): { width: num
   return { width: printed.width * larger, height: printed.height * larger };
 }
 
+function undecodable(format: DetectedInputType, cause: unknown): ValidPayError {
+  return new ValidPayError(
+    "unsupported_file_type",
+    `The ${format.toUpperCase()} image could not be decoded — it may be corrupt or use an ` +
+      `unsupported variant. Re-export it as a standard PNG or JPEG.`,
+    { cause },
+  );
+}
+
 /** Embed a PNG/JPEG buffer as a single full-bleed page and return PDF bytes. */
 async function embedImageAsPdf(
   bytes: Uint8Array,
@@ -285,12 +296,7 @@ async function embedImageAsPdf(
       page2.drawImage(rescued, { x: 0, y: 0, width: size2.width, height: size2.height });
       return doc2.save();
     } catch {
-      throw new ValidPayError(
-        "unsupported_file_type",
-        `The ${format.toUpperCase()} image could not be decoded — it may be corrupt or use an ` +
-          `unsupported variant. Re-export it as a standard PNG or JPEG.`,
-        { cause },
-      );
+      throw undecodable(format, cause);
     }
   }
   const size = pageSizeForImage(img.width, img.height);
@@ -336,8 +342,10 @@ export async function normalizeToPdf(bytes: Uint8Array): Promise<Uint8Array> {
     }
     // `animated: false` keeps only the first frame of a GIF. All in memory —
     // Buffer in, Buffer out.
-    const png = new Uint8Array(await sharp(bytes, { animated: false }).png().toBuffer());
-    return embedImageAsPdf(png, "png");
+    const png = await sharp(bytes, { animated: false }).png().toBuffer().catch((cause: unknown) => {
+      throw undecodable(type, cause);
+    });
+    return embedImageAsPdf(new Uint8Array(png), "png");
   }
   throw unsupported(type);
 }

@@ -1,9 +1,9 @@
-/** One picture of a TIFF that is written by hand (sharp writes no TIFF of several pages). */
+/** One picture of a TIFF that is written by hand. */
 export interface TiffPicture {
   width: number;
   height: number;
   /** One shade of grey all over. Or its bytes: one for each pixel (grey), or three (a
-   *  colour), or one more than that (how much of it covers what is behind).
+   *  colour), or one more than either (how much of it covers what is behind).
    *  Or the first picture's own, not written again: many pages in a small file. */
   is: number | Buffer | "the first's";
   /** No page of its own, but beside one: 1 a smaller copy, 4 a mask (tag 254); or a
@@ -19,6 +19,8 @@ export interface TiffPicture {
   under?: (0 | 1)[];
   /** The header alone, without the pixels: enough for whoever asks for the size. */
   headerOnly?: boolean;
+  /** Other numbers in its header than these, or more of them; null: not in it. */
+  tags?: Record<number, number | [number, number] | null>;
 }
 
 /** A classic TIFF, not compressed, in either byte order. */
@@ -26,7 +28,10 @@ export function tiffOf(pictures: TiffPicture[], order: "II" | "MM" = "II"): Buff
   const u16 = (n: number) => (order === "II" ? [n & 255, n >> 8] : [n >> 8, n & 255]);
   const u32 = (n: number) => (order === "II" ? [...u16(n & 0xffff), ...u16(n >>> 16)] : [...u16(n >>> 16), ...u16(n & 0xffff)]);
   const SHORT = 3, LONG = 4, RATIONAL = 5;
-  const entry = (tag: number, type: number, count: number, value: number) => [...u16(tag), ...u16(type), ...u32(count), ...(type === SHORT && count === 1 ? [...u16(value), 0, 0] : u32(value))];
+  const entry = (tag: number, type: number, count: number, value: number): [number, number[]] => [
+    tag,
+    [...u16(tag), ...u16(type), ...u32(count), ...(type === SHORT && count === 1 ? [...u16(value), 0, 0] : u32(value))],
+  ];
   const parts: Buffer[] = [Buffer.from([...Buffer.from(order), ...u16(42), ...u32(8)])];
   let at = 8;
   let first = { at: 0, samples: 1 };
@@ -34,38 +39,47 @@ export function tiffOf(pictures: TiffPicture[], order: "II" | "MM" = "II"): Buff
     const again = p.is === "the first's";
     const pixels = p.headerOnly || typeof p.is === "string" ? Buffer.alloc(0) : typeof p.is === "number" ? Buffer.alloc(p.width * p.height, p.is) : p.is;
     const samples = again ? first.samples : typeof p.is === "number" ? 1 : p.is.length / (p.width * p.height);
-    const [colour, covers] = [samples > 2, samples % 2 === 0];
     const [across, down] = Array.isArray(p.dpi) ? p.dpi : [p.dpi, p.dpi];
     const under = p.under ?? [];
-    const count = 10 + (p.beside ? 1 : 0) + (across ? 3 : 0) + (under.length ? 1 : 0) + (covers ? 1 : 0);
-    // Behind the header: bits a colour (four times 2 bytes), the resolution (8 and 8), where the
-    // pictures under it stand (4 each), their headers (18 each, 2 to fill up), then the pixels.
-    const extra = at + 2 + 12 * count + 4;
-    const places = extra + 24;
-    const headers = places + 4 * under.length;
-    const drawn = headers + 20 * under.length;
+    // Behind the header, from `behind` on: the bits of eight colours (2 bytes each), the resolution
+    // (8 and 8), where the pictures under it stand (4 each), their headers (18 each, 2 to fill up).
+    const written = (behind: number) => {
+      const [places, headers] = [behind + 32, behind + 32 + 4 * under.length];
+      const drawn = headers + 20 * under.length;
+      const more = Object.entries(p.tags ?? {}).map(([tag, value]) => [Number(tag), value] as const);
+      const entries = new Map<number, number[]>([
+        ...(p.beside === "the older tag" ? [entry(255, SHORT, 1, 2)] : p.beside ? [entry(254, LONG, 1, p.beside)] : []),
+        entry(256, LONG, 1, p.width),
+        entry(257, LONG, 1, p.height),
+        samples > 2 ? entry(258, SHORT, samples, behind) : entry(258, SHORT, samples, samples === 2 ? 8 * 65536 + 8 : 8),
+        entry(259, SHORT, 1, 1),
+        entry(262, SHORT, 1, samples > 2 ? 2 : 1),
+        entry(273, LONG, 1, again ? first.at : drawn),
+        entry(274, SHORT, 1, p.turn ?? 1),
+        entry(277, SHORT, 1, samples),
+        entry(278, LONG, 1, p.height),
+        entry(279, LONG, 1, p.width * p.height * samples),
+        ...(across ? [entry(282, RATIONAL, 1, behind + 16), entry(283, RATIONAL, 1, behind + 24), entry(296, SHORT, 1, p.unit ?? 2)] : []),
+        ...(under.length ? [entry(330, LONG, under.length, under.length === 1 ? headers : places)] : []),
+        ...(samples % 2 === 0 ? [entry(338, SHORT, 1, 2)] : []),
+        ...more.map(([tag, value]): [number, number[]] =>
+          Array.isArray(value) ? [tag, [...u16(tag), ...u16(SHORT), ...u32(2), ...value.flatMap(u16)]] : entry(tag, SHORT, 1, value ?? 0),
+        ),
+      ]);
+      for (const [tag, value] of more) if (value === null) entries.delete(tag);
+      return { headers, drawn, entries: [...entries].sort(([one], [other]) => one - other).flatMap(([, bytes]) => bytes) };
+    };
+    const behind = at + 2 + written(0).entries.length + 4;
+    const { headers, drawn, entries } = written(behind);
     if (n === 0) first = { at: drawn, samples };
-    const entries = [
-      ...(p.beside === "the older tag" ? [entry(255, SHORT, 1, 2)] : p.beside ? [entry(254, LONG, 1, p.beside)] : []),
-      entry(256, LONG, 1, p.width),
-      entry(257, LONG, 1, p.height),
-      colour ? entry(258, SHORT, samples, extra) : samples === 2 ? [...u16(258), ...u16(SHORT), ...u32(2), ...u16(8), ...u16(8)] : entry(258, SHORT, 1, 8),
-      entry(259, SHORT, 1, 1),
-      entry(262, SHORT, 1, colour ? 2 : 1),
-      entry(273, LONG, 1, again ? first.at : drawn),
-      entry(274, SHORT, 1, p.turn ?? 1),
-      entry(277, SHORT, 1, samples),
-      entry(278, LONG, 1, p.height),
-      entry(279, LONG, 1, p.width * p.height * samples),
-      ...(across ? [entry(282, RATIONAL, 1, extra + 8), entry(283, RATIONAL, 1, extra + 16), entry(296, SHORT, 1, p.unit ?? 2)] : []),
-      ...(under.length ? [entry(330, LONG, under.length, under.length === 1 ? headers : places)] : []),
-      ...(covers ? [entry(338, SHORT, 1, 2)] : []),
-    ];
     const odd = pixels.length % 2;
     const next = n + 1 < pictures.length ? drawn + pixels.length + odd : 0;
     const hundredths = (value: number | undefined) => [...u32(Math.round((value ?? 0) * 100)), ...u32(100)];
-    const header = [...u16(count), ...entries.flat(), ...u32(next), ...u16(8), ...u16(8), ...u16(8), ...u16(8), ...hundredths(across), ...hundredths(down)];
-    const below = [...under.flatMap((_, m) => u32(headers + 20 * m)), ...under.flatMap((kind) => [...u16(1), ...entry(254, LONG, 1, kind), ...u32(0), 0, 0])];
+    const header = [...u16(entries.length / 12), ...entries, ...u32(next), ...Array(8).fill(u16(8)).flat(), ...hundredths(across), ...hundredths(down)];
+    const below = [
+      ...under.flatMap((_, m) => u32(headers + 20 * m)),
+      ...under.flatMap((kind) => [...u16(1), ...entry(254, LONG, 1, kind)[1], ...u32(0), 0, 0]),
+    ];
     parts.push(Buffer.from([...header, ...below]), pixels, Buffer.alloc(odd));
     at = next;
   });
