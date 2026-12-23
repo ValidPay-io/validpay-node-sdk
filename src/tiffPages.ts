@@ -513,7 +513,7 @@ function inBits(dots: Buffer, { width, height }: Size): Buffer | null {
     for (let x = 0; x < width; x++, at++) {
       const dot = dots[at]!;
       if (dot !== 0 && dot !== 255) return null;
-      bits[y * line + (x >> 3)] |= (dot & 128) >> (x & 7);
+      bits[y * line + (x >> 3)]! |= (dot & 128) >> (x & 7);
     }
   }
   return bits;
