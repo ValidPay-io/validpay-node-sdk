@@ -72,8 +72,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - `ValidPayError.details` never carries key material: pieces, fragments and
   signatures are shown as `"[withheld]"`.
 - A `documentType` that holds half of a character (a lone surrogate) is refused
-  with `invalid_argument` before anything is sent: no kit could open that
-  document again.
+  with `invalid_argument` before anything is sent, and so is such an
+  `onBehalfOf.ref` or `onBehalfOf.name`. The API could not keep it as it is, and
+  a document whose type is bound into its encryption could not be opened again.
 
 ### Changed — BREAKING (End-Cell by default)
 
