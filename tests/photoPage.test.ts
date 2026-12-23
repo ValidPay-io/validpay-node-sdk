@@ -59,6 +59,7 @@ async function pageOf(pdf: Uint8Array) {
     packed: String(says("Filter")),
     pixels: [Number(String(says("Width"))), Number(String(says("Height")))],
     decode: says("Decode") === undefined ? null : String(says("Decode")),
+    transform: says("DecodeParms") === undefined ? null : String(says("DecodeParms")).replace(/\s+/g, " "),
     colours: String(profile ? (colours as PDFArray).get(0) : colours),
     profile: profile && { bytes: Buffer.from(decodePDFRawStream(profile).decode()), colours: String(profile.dict.lookup(PDFName.of("N"))) },
   };
@@ -190,6 +191,18 @@ describe("a photo on its page", () => {
     expect([grey.colours, grey.decode]).toEqual(["/DeviceGray", null]);
   });
 
+  it("one whose three colours are red, green and blue themselves: the viewer is told", async () => {
+    const jpeg = await sharp({ create: { width: 64, height: 48, channels: 3, background: "#d02020" } }).jpeg({ chromaSubsampling: "4:4:4" }).toBuffer();
+    expect((await made(byItself(jpeg))).transform).toBeNull();
+    // Their names say it, in the frame and in the scan.
+    const [frame, scan] = [jpeg.indexOf(Buffer.from([0xff, 0xc0, 0x00])), jpeg.indexOf(Buffer.from([0xff, 0xda, 0x00]))];
+    [..."RGB"].forEach((name, n) => {
+      jpeg.write(name, frame + 10 + 3 * n, "latin1");
+      jpeg.write(name, scan + 5 + 2 * n, "latin1");
+    });
+    expect((await made(byItself(jpeg))).transform).toBe("<< /ColorTransform 0 >>");
+  });
+
   it("one in four inks, for print: as before, but upright", async () => {
     const jpeg = withParts(await sharp({ create: { width: 90, height: 60, channels: 3, background: "#d02020" } }).toColourspace("cmyk").jpeg().toBuffer(), seenBy(8), part(0xfe, "HIDDEN"));
     expect(await sharp(jpeg).metadata()).toMatchObject({ channels: 4, orientation: 8 });
@@ -205,13 +218,14 @@ describe("a photo on its page", () => {
 
   it("a damaged one is refused", async () => {
     const jpeg = withParts(await fields().jpeg({ quality: 100 }).toBuffer(), seenBy(6));
-    // Its first bytes; its end cut off; and two whose frame says that they are packed as they
-    // are not (12 bits a colour; without a loss), which sharp does not believe either.
-    const [twelve, lossless] = [Buffer.from(jpeg), Buffer.from(jpeg)];
+    // Its first bytes; its end cut off; and three whose frame says what is not so (12 bits a
+    // colour; packed without a loss; no height), which sharp does not believe either.
+    const [twelve, lossless, flat] = [Buffer.from(jpeg), Buffer.from(jpeg), Buffer.from(jpeg)];
     const frame = jpeg.indexOf(Buffer.from([0xff, 0xc0, 0x00]));
     twelve[frame + 4] = 12;
     lossless[frame + 1] = 0xc3;
-    for (const file of [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), jpeg.subarray(0, jpeg.length - 200), twelve, lossless]) {
+    flat.writeUInt16BE(0, frame + 5);
+    for (const file of [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), jpeg.subarray(0, jpeg.length - 200), twelve, lossless, flat]) {
       await expect(normalizeToPdf(byItself(file))).rejects.toMatchObject({
         name: "ValidPayError",
         code: "unsupported_file_type",

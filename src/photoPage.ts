@@ -155,7 +155,7 @@ export async function photoAsPdf(
 ): Promise<Uint8Array> {
   const parts = partsOf(jpeg);
   // Packed as cameras do it: in one pass (0xc0, 0xc1) or in several (0xc2), 8 bits a colour.
-  const [, , , , bits, high = 0, tall = 0, far = 0, wide = 0, colours = 0] = parts.find((part) => part[1]! >= 0xc0 && part[1]! <= 0xc2) ?? [];
+  const [, , , , bits, high = 0, tall = 0, far = 0, wide = 0, colours = 0, first] = parts.find((part) => part[1]! >= 0xc0 && part[1]! <= 0xc2) ?? [];
   const usual = COLOURS[colours];
   if (bits !== 8 || !usual) throw new Error("this JPEG is not packed as cameras pack them");
   const stored = { width: far * 256 + wide, height: high * 256 + tall };
@@ -175,6 +175,9 @@ export async function photoAsPdf(
       : usual.space,
     // Four inks, for print: in a file by itself they count the other way round.
     Decode: colours === 4 ? [1, 0, 1, 0, 1, 0, 1, 0] : undefined,
+    // Three colours are brightness and two differences, to a viewer. The first one's name
+    // (0x52, an R) says: red, green and blue themselves. (Adobe's mark goes before this.)
+    DecodeParms: first === 0x52 ? { ColorTransform: 0 } : undefined,
     Filter: "DCTDecode",
   });
 
