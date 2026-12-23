@@ -270,9 +270,9 @@ export async function extractPageObstacles(
   const pageW = viewport.width;
   const pageH = viewport.height;
   // The viewport's own turn, and the points one unit of the sheet is long.
-  const across = viewport.transform[0] ?? 1;
-  const aslant = viewport.transform[1] ?? 0;
-  const unit = Math.abs(across) + Math.abs(aslant);
+  const viewAcross = viewport.transform[0] ?? 1;
+  const viewAslant = viewport.transform[1] ?? 0;
+  const unit = Math.abs(viewAcross) + Math.abs(viewAslant);
   const out: ObstacleBox[] = [];
   let aslantPieces = ASLANT_PIECES_MAX;
 
@@ -388,8 +388,8 @@ export async function extractPageObstacles(
     push({
       x: at.minX,
       y: at.minY,
-      width: across === 0 ? tall : wide,
-      height: across === 0 ? wide : tall,
+      width: viewAcross === 0 ? tall : wide,
+      height: viewAcross === 0 ? wide : tall,
     });
   };
 
