@@ -234,9 +234,6 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   viewer shows it (`/CropBox`, `/Rotate`, `/UserUnit`), upright. Until now the
   place was taken from the whole sheet: on such a page the QR could land outside
   the visible part, sideways or in another corner.
-- **PDF pages that leave a graphics state open** (or restore one too many).
-  `embedQr()` closes it before it draws. Until now the QR could land elsewhere on
-  such a page, in another size, or be clipped away.
 - **PDF pages that share one content list.** The QR for one of them no longer
   comes out on the others too.
 - `placement: "auto"` keeps off text that runs up or down the page.
