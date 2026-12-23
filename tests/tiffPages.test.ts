@@ -708,7 +708,7 @@ describe("each page as a TIFF of its own", () => {
     for (const [n, shade] of [10, 120, 240].entries()) {
       const alone = pages[n]!.alone();
       expect((await sharp(alone).metadata()).pages ?? 1).toBe(1);
-      expect((await sharp(alone).raw().toBuffer()).equals(Buffer.alloc(85 * 110, shade))).toBe(true);
+      expect((await sharp(alone).toColourspace("b-w").raw().toBuffer()).equals(Buffer.alloc(85 * 110, shade))).toBe(true);
       expect(alone.includes(Buffer.from([1000 >> 8, 1000 & 255, 0, 3]))).toBe(false);
     }
     // Headers that lie in each other do no harm: they are read here, and written apart.
