@@ -26,11 +26,12 @@ function part(kind: number, says: string | Buffer): Buffer {
 }
 /** The photo with these behind its first two bytes. */
 const withParts = (jpeg: Buffer, ...parts: Buffer[]) => Buffer.concat([jpeg.subarray(0, 2), ...parts, jpeg.subarray(2)]);
-/** What a phone writes of how its photo is meant to be seen: with the small end of a number first, or the large one. */
+/** What a phone writes of how its photo is meant to be seen: with the small end of a number
+ *  first; or with the large one, and behind its maker's name (which begins with a 6 here). */
 const seenBy = (orientation: number, smallEndFirst = true) =>
   part(0xe1, smallEndFirst
     ? `Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0${String.fromCharCode(orientation)}\0\0\0\0\0\0\0`
-    : `Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0${String.fromCharCode(orientation)}\0\0\0\0\0\0`);
+    : `Exif\0\0MM\0*\0\0\0\x08\0\x02\x01\x0f\0\x02\0\0\0\x02\0\x06\0\0\x01\x12\0\x03\0\0\0\x01\0${String.fromCharCode(orientation)}\0\0\0\0\0\0`);
 /** From its first table on, to its end: the pixels, as the camera packed them. */
 const pixels = (jpeg: Buffer) => jpeg.subarray(jpeg.indexOf(Buffer.from([0xff, 0xdb, 0x00])));
 /** In a memory of its own, and as a piece of a larger one. */
@@ -181,7 +182,7 @@ describe("a photo on its page", () => {
     other.write("CMYK", 16, "latin1");
     const none = Buffer.from(icc!);
     none.write("none", 36, "latin1");
-    for (const parts of [[], [piece(1, 2, first)], [piece(1, 1, first)], [piece(1, 1, other)], [piece(1, 1, none)], [piece(1, 1, icc!.subarray(0, 40))]]) {
+    for (const parts of [[], [piece(1, 2, first)], [piece(1, 2, first), piece(1, 2, first), piece(2, 2, second)], [piece(1, 1, first)], [piece(1, 1, other)], [piece(1, 1, none)], [piece(1, 1, icc!.subarray(0, 40))]]) {
       const usual = await made(byItself(withParts(unsaid, ...parts)));
       expect([usual.colours, usual.profile]).toEqual(["/DeviceRGB", null]);
     }
@@ -204,10 +205,13 @@ describe("a photo on its page", () => {
 
   it("a damaged one is refused", async () => {
     const jpeg = withParts(await fields().jpeg({ quality: 100 }).toBuffer(), seenBy(6));
-    // Its first bytes; its end cut off; and one whose frame says 12 bits a colour, which sharp does not believe either.
-    const twelve = Buffer.from(jpeg);
-    twelve[jpeg.indexOf(Buffer.from([0xff, 0xc0, 0x00])) + 4] = 12;
-    for (const file of [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), jpeg.subarray(0, jpeg.length - 200), twelve]) {
+    // Its first bytes; its end cut off; and two whose frame says that they are packed as they
+    // are not (12 bits a colour; without a loss), which sharp does not believe either.
+    const [twelve, lossless] = [Buffer.from(jpeg), Buffer.from(jpeg)];
+    const frame = jpeg.indexOf(Buffer.from([0xff, 0xc0, 0x00]));
+    twelve[frame + 4] = 12;
+    lossless[frame + 1] = 0xc3;
+    for (const file of [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), jpeg.subarray(0, jpeg.length - 200), twelve, lossless]) {
       await expect(normalizeToPdf(byItself(file))).rejects.toMatchObject({
         name: "ValidPayError",
         code: "unsupported_file_type",
