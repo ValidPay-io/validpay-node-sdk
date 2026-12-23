@@ -1,0 +1,30 @@
+{
+  "what": "PDF pages and what a viewer shows of each: width and height in points. The website, the API and the Node and Python kits stamp by the same rule; each holds itself to these pages. 'page' is what the page says of itself, 'file' what is written for the whole file.",
+  "pages": [
+    { "name": "a plain Letter page", "plain": true, "page": "/MediaBox [0 0 612 792]", "seen": [612, 792] },
+    { "name": "turned 90", "page": "/MediaBox [0 0 792 612] /Rotate 90", "seen": [612, 792] },
+    { "name": "turned 180", "page": "/MediaBox [0 0 612 792] /Rotate 180", "seen": [612, 792] },
+    { "name": "turned 270", "page": "/MediaBox [0 0 792 612] /Rotate 270", "seen": [612, 792] },
+    { "name": "cropped to a check", "page": "/MediaBox [0 0 612 792] /CropBox [90 500 522 698]", "seen": [432, 198] },
+    { "name": "cropped and turned 90", "page": "/MediaBox [0 0 612 792] /CropBox [90 100 288 532] /Rotate 90", "seen": [432, 198] },
+    { "name": "a sheet that begins at 1000, -200", "page": "/MediaBox [1000 -200 1612 592]", "seen": [612, 792] },
+    { "name": "the same, turned 270", "page": "/MediaBox [1000 -200 1792 412] /Rotate 270", "seen": [612, 792] },
+    { "name": "cropped and turned 180", "page": "/MediaBox [0 0 612 792] /CropBox [90 500 522 698] /Rotate 180", "seen": [432, 198] },
+    { "name": "cropped and turned 270", "page": "/MediaBox [0 0 612 792] /CropBox [90 100 288 532] /Rotate 270", "seen": [432, 198] },
+    { "name": "a turn counted backwards (-90)", "page": "/MediaBox [0 0 792 612] /Rotate -90", "seen": [612, 792] },
+    { "name": "more than once around (450)", "page": "/MediaBox [0 0 792 612] /Rotate 450", "seen": [612, 792] },
+    { "name": "a crop with its corners the other way round", "page": "/MediaBox [0 0 612 792] /CropBox [522 698 90 500]", "seen": [432, 198] },
+    { "name": "a unit of its own, two points long", "page": "/MediaBox [0 0 306 396] /UserUnit 2", "seen": [612, 792] },
+    { "name": "a unit of its own, cropped and turned", "page": "/MediaBox [0 0 612 792] /CropBox [90 100 189 316] /Rotate 90 /UserUnit 2", "seen": [432, 198] },
+    { "name": "turn and crop written for the whole file, not on the page", "page": "/MediaBox [0 0 612 792]", "file": "/Rotate 90 /CropBox [90 100 288 532]", "seen": [432, 198] },
+    { "name": "a crop larger than the sheet", "broken": true, "page": "/MediaBox [0 0 612 792] /CropBox [-50 -60 850 940]", "seen": [612, 792] },
+    { "name": "a crop half off the sheet", "broken": true, "page": "/MediaBox [0 0 612 792] /CropBox [300 600 1200 1600]", "seen": [312, 192] },
+    { "name": "a crop beside the sheet", "broken": true, "page": "/MediaBox [0 0 612 792] /CropBox [700 0 1000 300]", "seen": [612, 792] },
+    { "name": "a crop of no height", "broken": true, "page": "/MediaBox [0 0 612 792] /CropBox [90 500 522 500]", "seen": [612, 792] },
+    { "name": "a crop of three numbers", "broken": true, "page": "/MediaBox [0 0 612 792] /CropBox [0 0 100]", "seen": [612, 792] },
+    { "name": "a crop that is no list", "broken": true, "page": "/MediaBox [0 0 612 792] /CropBox 7", "seen": [612, 792] },
+    { "name": "a turn of 45", "broken": true, "page": "/MediaBox [0 0 612 792] /Rotate 45", "seen": [612, 792] },
+    { "name": "a turn that is no number", "broken": true, "page": "/MediaBox [0 0 612 792] /Rotate /Upright", "seen": [612, 792] },
+    { "name": "a unit of zero", "broken": true, "page": "/MediaBox [0 0 612 792] /UserUnit 0", "seen": [612, 792] }
+  ]
+}
