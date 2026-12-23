@@ -215,8 +215,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   verificationUrl }`. Requires an account-linked API key with `intent:create`
   and the optional peer deps `pdf-lib` + `qrcode`. An image (PNG,
   JPEG, WebP, TIFF, GIF) is made into a PDF first, a TIFF into a PDF of all its
-  pages, each at its printed size. Any other file is sealed as it is, with a
-  certificate PDF that carries the QR.
+  pages, each at its printed size. A photo is turned the way it is meant to be
+  seen. What an image file says beside its picture (the phone or camera, the
+  time, the place) does not go into the PDF; the picture of a JPEG is unchanged.
+  Any other file is sealed as it is, with a certificate PDF that carries the QR.
   Commit failures carry `details.reservation_id` / `details.qr_mac` (the
   draft stays held server-side, 24 h TTL, fail-closed); network-shaped commit
   failures are retried once automatically, and a retry answered

@@ -6,13 +6,14 @@
  * KeyHalve / the ceremony, an IMAGE input is first normalized IN MEMORY into a
  * single-page PDF whose one page IS the image (a TIFF into a PDF of all its pages:
  * tiffPages.ts); the existing pipeline then runs unchanged, so the sealed artifact
- * is a normal sealed PDF.
+ * is a normal sealed PDF. It holds the picture as it is meant to be seen, and nothing of
+ * what the image's file says beside it (the camera, the time, the place).
  *
  * Detection is by MAGIC BYTES, never the filename — a `.pdf` that is really a
  * PNG, or a `.jpg` that is really a PDF, is handled by its true bytes.
  *
- * First-class, ZERO extra dependencies (pdf-lib, an existing optional peer,
- * embeds them natively): PDF (passthrough), PNG, JPEG.
+ * First-class, ZERO extra dependencies (pdf-lib, an existing optional peer, is
+ * enough): PDF (passthrough), PNG, JPEG (photoPage.ts).
  *
  * Needs the OPTIONAL `sharp` peer (lazy, Node-only), which decodes in memory
  * first: WebP, TIFF, GIF (first frame). When `sharp` is unavailable
@@ -25,6 +26,7 @@
  * files, no filesystem writes — the transit-only guarantee holds.
  */
 
+import { photoAsPdf, type PdfLibForPhotos } from "./photoPage.js";
 import { tiffAsPdf, type PdfLibForPages, type SharpForPages, type TiffPage } from "./tiffPages.js";
 import { ValidPayError } from "./types.js";
 
@@ -75,7 +77,7 @@ export function sidecarContentType(fileName: string | undefined): string {
 /** Human list used verbatim in error text and tool descriptions. */
 export const SUPPORTED_TYPES_LABEL = "PDF, PNG, JPEG, WebP, TIFF, GIF";
 
-/** Types pdf-lib embeds natively — no extra dependency. */
+/** Types that need no more than pdf-lib. */
 const NATIVE_IMAGE_TYPES = new Set<DetectedInputType>(["png", "jpeg"]);
 /** Types that need `sharp` to transcode to PNG first. */
 const SHARP_IMAGE_TYPES = new Set<DetectedInputType>(["webp", "tiff", "gif"]);
@@ -212,7 +214,6 @@ interface PdfLibLike {
 interface PdfDocLike {
   addPage(size: [number, number]): PdfPageLike;
   embedPng(bytes: Uint8Array): Promise<PdfImageLike>;
-  embedJpg(bytes: Uint8Array): Promise<PdfImageLike>;
   save(): Promise<Uint8Array>;
 }
 interface PdfPageLike {
@@ -224,9 +225,9 @@ interface PdfImageLike {
 }
 
 /** Lazily load pdf-lib (an existing optional peer of this SDK). */
-async function loadPdfLib(): Promise<PdfLibLike & PdfLibForPages> {
+async function loadPdfLib(): Promise<PdfLibLike & PdfLibForPages & PdfLibForPhotos> {
   try {
-    return (await import("pdf-lib")) as unknown as PdfLibLike & PdfLibForPages;
+    return (await import("pdf-lib")) as unknown as PdfLibLike & PdfLibForPages & PdfLibForPhotos;
   } catch (cause) {
     throw new ValidPayError(
       "missing_dependency",
@@ -275,44 +276,41 @@ function undecodable(format: DetectedInputType, cause: unknown): ValidPayError {
   );
 }
 
-/** Embed a PNG/JPEG buffer as a single full-bleed page and return PDF bytes. */
-async function embedImageAsPdf(
-  bytes: Uint8Array,
-  format: "png" | "jpeg",
-): Promise<Uint8Array> {
-  const { PDFDocument } = await loadPdfLib();
+/** A PDF of one page with the PNG over the whole of it. (Its pixels alone go into it.) */
+async function pngAsPdf(bytes: Uint8Array, { PDFDocument }: PdfLibLike): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  let img: PdfImageLike;
-  try {
-    img = format === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
-  } catch (cause) {
-    // A malformed (or exotic, e.g. CMYK/progressive JPEG) image pdf-lib can't
-    // embed — try to rescue it through sharp if that peer happens to be here,
-    // otherwise a clear error.
-    try {
-      const sharp = await loadSharp(format === "png" ? "png" : "jpeg");
-      const png = new Uint8Array(await sharp(bytes).png().toBuffer());
-      const doc2 = await PDFDocument.create();
-      const rescued = await doc2.embedPng(png);
-      const size2 = pageSizeForImage(rescued.width, rescued.height);
-      const page2 = doc2.addPage([size2.width, size2.height]);
-      page2.drawImage(rescued, { x: 0, y: 0, width: size2.width, height: size2.height });
-      return doc2.save();
-    } catch {
-      throw undecodable(format, cause);
-    }
-  }
+  const img = await doc.embedPng(bytes);
   const size = pageSizeForImage(img.width, img.height);
   const page = doc.addPage([size.width, size.height]);
   page.drawImage(img, { x: 0, y: 0, width: size.width, height: size.height });
   return doc.save();
 }
 
+/** Lay a PNG/JPEG buffer over the whole of a single page and return PDF bytes. */
+async function embedImageAsPdf(
+  bytes: Uint8Array,
+  format: "png" | "jpeg",
+): Promise<Uint8Array> {
+  const pdfLib = await loadPdfLib();
+  try {
+    return await (format === "png" ? pngAsPdf(bytes, pdfLib) : photoAsPdf(bytes, pdfLib, pageSizeForImage));
+  } catch (cause) {
+    // A malformed (or exotic) image that cannot be laid on a page as it is: try to
+    // rescue it through sharp if that peer happens to be here, otherwise a clear error.
+    try {
+      const sharp = await loadSharp(format);
+      return await pngAsPdf(new Uint8Array(await sharp(bytes).rotate().png().toBuffer()), pdfLib);
+    } catch {
+      throw undecodable(format, cause);
+    }
+  }
+}
+
 /**
  * Normalize any supported seal input to PDF bytes, IN MEMORY.
  *
  *   - PDF → returned unchanged (byte-identical) so the existing path is untouched.
- *   - PNG / JPEG → embedded as a single full-bleed page via pdf-lib (no extra dep).
+ *   - PNG / JPEG → a single full-bleed page via pdf-lib (no extra dep).
  *   - WebP / GIF(first frame) → transcoded to PNG via the optional `sharp`
  *     peer, then embedded.
  *   - TIFF → a PDF of all its pages, via `sharp` as well.
@@ -343,9 +341,9 @@ export async function normalizeToPdf(bytes: Uint8Array): Promise<Uint8Array> {
         );
       });
     }
-    // `animated: false` keeps only the first frame of a GIF. All in memory —
-    // Buffer in, Buffer out.
-    const png = await sharp(bytes, { animated: false }).png().toBuffer().catch((cause: unknown) => {
+    // `animated: false` keeps only the first frame of a GIF; `rotate()` turns the
+    // image as its file says it is meant to be seen. All in memory — Buffer in, Buffer out.
+    const png = await sharp(bytes, { animated: false }).rotate().png().toBuffer().catch((cause: unknown) => {
       throw undecodable(type, cause);
     });
     return embedImageAsPdf(new Uint8Array(png), "png");

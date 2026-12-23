@@ -66,6 +66,8 @@ file. A PDF is sealed directly; an **image** (PNG, JPEG, WebP, TIFF, GIF) is
 normalized in memory into a single-page PDF first, then sealed as a normal PDF
 (a TIFF into a PDF of all its pages, each at its printed size). What you hand out
 is that PDF, `result.sealedPdf`: the image it was made from does not verify.
+A photo is turned the way it is meant to be seen, and what its file says beside
+the picture (the phone or camera, the time, the place) does not go into the PDF.
 Any **other file** (Word, Excel, PowerPoint, arbitrary binary) is sealed in
 **sidecar** mode: the original is encrypted as-is and a separate **certificate
 PDF** carries the verify QR — `result.sealMode` is `"sidecar"`, the certificate
