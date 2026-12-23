@@ -30,6 +30,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
+import { giveItsOwnList, type LibOfLists, type PageWithList } from "./ownList.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
@@ -168,7 +169,7 @@ export function buildVerifyUrl(
 
 // ── Coordinate math (the single source of truth) ────────────────────────────
 
-/** A QR rectangle in pdf-lib's bottom-left-origin point space. */
+/** Where the QR lies on a page as a viewer shows it, in points from the page's bottom left corner. */
 export interface ResolvedQrRect {
   /** Distance from the page's LEFT edge to the QR's left edge, in points. */
   x: number;
@@ -180,8 +181,10 @@ export interface ResolvedQrRect {
 
 /**
  * Convert a canonical {@link QrPlacement} (top-left-friendly, anchor-relative
- * insets, arbitrary units) into pdf-lib's bottom-left-origin point rectangle
- * for a page of the given size.
+ * insets, arbitrary units) into points from the bottom left corner of a page of
+ * the given size: the page as a viewer shows it ({@link readPdfPageSizes}). On a
+ * cropped or rotated page these are not the sheet's own coordinates, in which a
+ * PDF library draws; {@link embedQr} converts them.
  *
  * This is the EXACT conversion the website "Try it" tool uses, so coordinates
  * you copy from the tool land in the same place here. Pure and
@@ -346,6 +349,7 @@ export async function embedQr(
   // size; the mark's geometry is parsed back out of the contract's own SVG so
   // this stays pixel-consistent with the console/website/checkbooks renderers.
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
+  giveItsOwnList(pdfLib, page);
   drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
   return doc.save();
 }
@@ -359,12 +363,13 @@ const LAST_DIGIT_PT = 1e-6;
  */
 export function resolveQrRectOnPage(placement: QrPlacement, page: PdfPageSize): ResolvedQrRect {
   const rect = resolveQrRect(placement, page.width, page.height);
-  if (
-    rect.x < -LAST_DIGIT_PT ||
-    rect.y < -LAST_DIGIT_PT ||
-    rect.x + rect.size > page.width + LAST_DIGIT_PT ||
-    rect.y + rect.size > page.height + LAST_DIGIT_PT
-  ) {
+  // (Asked so that a place that is no number, such as one in a unit nobody knows, is refused as well.)
+  const onThePage =
+    rect.x >= -LAST_DIGIT_PT &&
+    rect.y >= -LAST_DIGIT_PT &&
+    rect.x + rect.size <= page.width + LAST_DIGIT_PT &&
+    rect.y + rect.size <= page.height + LAST_DIGIT_PT;
+  if (!onThePage) {
     throw new ValidPayError(
       "invalid_argument",
       "placement puts the QR (partly) off the page — check x/y/width against the page size",
@@ -590,6 +595,7 @@ function hexToRgb01(hex: string): [number, number, number] {
 }
 
 interface PdfLibPage extends PageWithBoxes {
+  node: PageWithBoxes["node"] & PageWithList["node"];
   drawRectangle: (o: {
     x: number;
     y: number;
@@ -603,7 +609,7 @@ interface PdfLibPage extends PageWithBoxes {
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
-interface PdfLibModule extends PageLib {
+interface PdfLibModule extends PageLib, LibOfLists {
   PDFDocument: {
     load: (bytes: Uint8Array) => Promise<{
       getPages: () => PdfLibPage[];

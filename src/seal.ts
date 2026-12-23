@@ -681,14 +681,28 @@ export async function sealDocumentWithHttp(
   }
 
   // A place that is off its page is refused HERE, before an identity is reserved
-  // for it: embedQr would refuse it only after. (The grow-to-fit size is chosen
-  // after the reserve, always on the page unless the page is smaller than the
-  // smallest QR: that is asked here too.)
+  // for it: embedQr would refuse it only after. The grow-to-fit size is chosen
+  // after the reserve: here the same choice is made for an empty page, so that
+  // numbers it cannot work with, or a page smaller than the smallest QR, are
+  // refused now.
+  const growOptions = {
+    maxWidthPt: growMaxWidthPt,
+    minWidthPt: growMinWidthPt,
+    ...(preferredAnchor !== undefined ? { preferredAnchor } : {}),
+    ...(growMarginPt !== undefined ? { marginPt: growMarginPt } : {}),
+    ...(growClearancePt !== undefined ? { clearancePt: growClearancePt } : {}),
+  };
+  const onEmptyPage = ({ pageWidthPt, pageHeightPt }: PageObstacles): QrPlacement => {
+    try {
+      const { x, y, widthPt } = chooseGrowToFit([], pageWidthPt, pageHeightPt, { ...growOptions, logoTargetPt: growMaxWidthPt });
+      return { x, y, width: widthPt };
+    } catch (cause) {
+      throw new ValidPayError("invalid_argument", (cause as Error).message, { cause });
+    }
+  };
   for (const page of targetPages) {
-    resolveQrRectOnPage(
-      placementFor.get(page) ?? { x: 0, y: 0, width: growMinWidthPt },
-      pageSizes[page - 1]!,
-    );
+    const placement = placementFor.get(page) ?? onEmptyPage(pageGeoms!.find((g) => g.page === page)!);
+    resolveQrRectOnPage(placement, pageSizes[page - 1]!);
   }
 
   // ── 1. Reserve the identity ─────────────────────────────────────────────
@@ -745,12 +759,8 @@ export async function sealDocumentWithHttp(
           : verifyUrl;
         const logoTargetPt = logoTargetWidthPt(pageUrl);
         const grown = chooseGrowToFit(g.obstacles, g.pageWidthPt, g.pageHeightPt, {
+          ...growOptions,
           logoTargetPt,
-          maxWidthPt: growMaxWidthPt,
-          minWidthPt: growMinWidthPt,
-          ...(preferredAnchor !== undefined ? { preferredAnchor } : {}),
-          ...(growMarginPt !== undefined ? { marginPt: growMarginPt } : {}),
-          ...(growClearancePt !== undefined ? { clearancePt: growClearancePt } : {}),
         });
         // Authoritative branded verdict: the shared contract on this page's
         // exact URL + chosen size (byte-for-byte what embedQr will draw).
