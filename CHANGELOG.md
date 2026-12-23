@@ -228,6 +228,14 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A cropped or turned PDF page.** `embedQr()` and `sealDocument()` put the QR
+  and its line where a viewer shows them, upright, on the part of the page that
+  is shown (`/CropBox`, `/Rotate`, `/UserUnit`). Until now the place was taken
+  from the whole sheet: on such a page the QR could stand outside the part that
+  is shown, on its side or in another corner, and `placement: "auto"` could
+  fail. `readPdfPageSizes()` gives the sizes as shown.
+- **A placement that is off its page** is refused before `sealDocument()`
+  reserves an identity, not after.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates
   `GET /v1/piece/{id}` behind it. `verifyIntent` now accepts the value as an

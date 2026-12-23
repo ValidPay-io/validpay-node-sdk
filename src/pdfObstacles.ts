@@ -317,18 +317,31 @@ export async function extractPageObstacles(
   const opTransform = ops["transform"];
   const opConstructPath = ops["constructPath"];
 
-  // User-space rect → top-left-origin viewport pt box.
+  // User-space rect → top-left-origin viewport pt box, through the viewport's
+  // own transform like the text runs above: a page that is turned (/Rotate) or
+  // cropped (/CropBox), or whose sheet does not begin at 0,0, is shown
+  // elsewhere than it lies (Dec 23; until then a picture in the corner of such
+  // a page was not seen there, and a turned scan's own picture counted as
+  // something in the way). On any other page the transform is
+  // [1, 0, 0, -1, 0, pageH], and the box is the one it always was, to the last
+  // digit: hence the sides from the rect itself.
+  const across = viewport.transform[0] ?? 1;
+  const aslant = viewport.transform[1] ?? 0;
+  const unit = Math.abs(across) + Math.abs(aslant);
   const pushUserRect = (
     minX: number,
     minY: number,
     maxX: number,
     maxY: number,
   ): void => {
+    const at = transformedBounds(viewport.transform, minX, minY, maxX, maxY);
+    const wide = (maxX - minX) * unit;
+    const tall = (maxY - minY) * unit;
     push({
-      x: minX,
-      y: pageH - maxY,
-      width: maxX - minX,
-      height: maxY - minY,
+      x: at.minX,
+      y: at.minY,
+      width: across === 0 ? tall : wide,
+      height: across === 0 ? wide : tall,
     });
   };
 

@@ -64,6 +64,7 @@ import {
   embedQr,
   readPdfPageSizes,
   resolveQrRect,
+  resolveQrRectOnPage,
   type QrAnchor,
   type QrPlacement,
 } from "./pdf.js";
@@ -709,6 +710,17 @@ export async function sealDocumentWithHttp(
         if (side) captionSideFor.set(g.page, side);
       }
     }
+  }
+
+  // A place that is off its page is refused HERE, before an identity is reserved
+  // for it: embedQr would refuse it only after. (The grow-to-fit size is chosen
+  // after the reserve, always on the page unless the page is smaller than the
+  // smallest QR: that is asked here too.)
+  for (const page of targetPages) {
+    resolveQrRectOnPage(
+      placementFor.get(page) ?? { x: 0, y: 0, width: growMinWidthPt },
+      pageSizes[page - 1]!,
+    );
   }
 
   // ── 1. Reserve the identity ─────────────────────────────────────────────

@@ -204,7 +204,7 @@ Coordinates read the way you think about a page, and are identical to what the *
 | `units`  | `pt` (1/72in) \| `mm` \| `in` | `pt` |
 | `page`   | 1-based page number | `1` |
 
-`{ anchor: "bottom-right", x: 36, y: 36, width: 90 }` sits 36pt in from the bottom and right edges — and stays bottom-right on any page size. Keep the QR **≥ ~72pt (1in)** so it scans reliably once printed; `embedQr` warns below that and throws if the placement runs off the page.
+`{ anchor: "bottom-right", x: 36, y: 36, width: 90 }` sits 36pt in from the bottom and right edges — and stays bottom-right on any page size. The page is the page as a viewer shows it: its crop and its turn count. Keep the QR **≥ ~72pt (1in)** so it scans reliably once printed; `embedQr` warns below that and throws if the placement runs off the page.
 
 Under the QR goes one line, `verify.keyhalve.com`, in the QR's color. It takes about 10pt under a 1in QR and 16pt under a 2in one: keep that strip of the page clear. When the QR sits too low for it, the line goes just above the QR.
 
