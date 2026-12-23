@@ -619,7 +619,7 @@ export async function sealDocumentWithHttp(
     throw new ValidPayError(
       "unsupported_file_type",
       `The document could not be parsed as a PDF after normalization ` +
-        `(supported: ${SUPPORTED_TYPES_LABEL}; for Word/Excel, convert to PDF first).`,
+        `(supported: ${SUPPORTED_TYPES_LABEL}).`,
       { cause },
     );
   }

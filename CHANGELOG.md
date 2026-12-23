@@ -242,6 +242,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   order; the TIFF itself does not verify. A page that cannot be read refuses the
   whole file, and so does a TIFF of more than 100 million pixels a page or
   500 million over all its pages.
+- The refusal of a file that cannot be read as a PDF no longer says to convert
+  Word and Excel files first: `sealDocument()` seals them as they are.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates
   `GET /v1/piece/{id}` behind it. `verifyIntent` now accepts the value as an

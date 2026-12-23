@@ -72,7 +72,7 @@ PDF** carries the verify QR — `result.sealMode` is `"sidecar"`, the certificat
 is `result.sealedPdf`, and the untouched original is `result.originalFile`
 (hand out both). Scanning the certificate's QR decrypts back to the original,
 the same flow as a stamped PDF. Type is detected by magic bytes, not the
-extension; nothing is ever converted. All crypto is
+extension. All crypto is
 local: the AES-256 key is End-Cell split (QR +
 KeyHalve rail + platform), and neither the key nor the plaintext ever leaves
 your process. Requires an account-linked API key with `intent:create` plus the
