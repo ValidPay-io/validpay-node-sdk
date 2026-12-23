@@ -234,6 +234,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   viewer shows it (`/CropBox`, `/Rotate`, `/UserUnit`), upright. Until now the
   place was taken from the whole sheet: on such a page the QR could land outside
   the visible part, sideways or in another corner.
+- **PDF pages that leave a graphics state open** (or restore one too many).
+  `embedQr()` closes it before it draws. Until now the QR could land elsewhere on
+  such a page, in another size, or be clipped away.
 - A QR flush with the page's edge is no longer refused for a rounding error.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates
