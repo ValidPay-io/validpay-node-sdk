@@ -71,6 +71,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   `rail_binding_missing`. Documents without the flag keep the older rule.
 - `ValidPayError.details` never carries key material: pieces, fragments and
   signatures are shown as `"[withheld]"`.
+- A `documentType` that holds half of a character (a lone surrogate) is refused
+  with `invalid_argument` before anything is sent: no kit could open that
+  document again.
 
 ### Changed — BREAKING (End-Cell by default)
 

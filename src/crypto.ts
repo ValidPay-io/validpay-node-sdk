@@ -116,6 +116,14 @@ export function buildAad(
   validFrom?: string | null,
   validUntil?: string | null,
 ): string {
+  // Half of a character is no text: the API would keep another sign in its place, and
+  // no kit could open the document any more.
+  if (/[\ud800-\udfff]/u.test(documentType)) {
+    throw new ValidPayError(
+      "invalid_argument",
+      "documentType holds half of a character (a lone surrogate): it must be whole text",
+    );
+  }
   return JSON.stringify({
     document_type: documentType,
     valid_from: epochMs(validFrom),
