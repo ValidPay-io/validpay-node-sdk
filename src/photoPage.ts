@@ -70,13 +70,14 @@ function endOfPixels(jpeg: Uint8Array, from: number): number {
 }
 
 const says = (part: Part, name: string) => [...name].every((letter, n) => part[4 + n] === letter.charCodeAt(0));
+const isJfif = (part: Part) => part[1] === 0xe0 && says(part, "JFIF\0");
 
 /** The picture, and what says how its numbers are meant: JFIF's mark (without a small
  *  picture in it), its colour profile, Adobe's mark. Of what else is written beside it,
  *  nothing. */
 function isThePicture(part: Part): boolean {
   const kind = part[1]!;
-  if (kind === 0xe0) return says(part, "JFIF\0") && part.length === 18;
+  if (kind === 0xe0) return isJfif(part) && part.length === 18;
   if (kind === 0xe2) return says(part, "ICC_PROFILE\0");
   if (kind === 0xee) return says(part, "Adobe");
   return kind !== COMMENT && !(kind > 0xe0 && kind <= 0xef);
@@ -175,9 +176,10 @@ export async function photoAsPdf(
       : usual.space,
     // Four inks, for print: in a file by itself they count the other way round.
     Decode: colours === 4 ? [1, 0, 1, 0, 1, 0, 1, 0] : undefined,
-    // Three colours are brightness and two differences, to a viewer. The first one's name
-    // (0x52, an R) says: red, green and blue themselves. (Adobe's mark goes before this.)
-    DecodeParms: first === 0x52 ? { ColorTransform: 0 } : undefined,
+    // Three colours are brightness and two differences, to a viewer. Where JFIF's mark does
+    // not say so either, the first one's name may say (0x52, an R): red, green and blue
+    // themselves. (Adobe's mark goes before this.)
+    DecodeParms: first === 0x52 && !parts.some(isJfif) ? { ColorTransform: 0 } : undefined,
     Filter: "DCTDecode",
   });
 
