@@ -25,7 +25,7 @@
  * files, no filesystem writes — the transit-only guarantee holds.
  */
 
-import { tiffAsPdf, type PdfLibForPages, type SharpForPages, type TiffPage } from "./tiffPages.js";
+import { tiffAsPdf, tiffTooLarge, type PdfLibForPages, type SeenPage, type SharpForPages } from "./tiffPages.js";
 import { ValidPayError } from "./types.js";
 
 /** What the magic bytes say the input actually is. */
@@ -259,10 +259,12 @@ const MAX_PAGE_SIDE_PT = 14_400;
 /** A TIFF's page has the size it is printed at, so that a QR placed by inches is where it
  *  was placed. (A small one, a receipt, is made larger, as any image is.) One whose file
  *  states no resolution is laid out as any image. */
-function pageSizeForTiffPage({ width, height, printed }: TiffPage): { width: number; height: number } {
+function pageSizeForTiffPage({ width, height, printed }: SeenPage): { width: number; height: number } {
   const size = printed ?? pageSizeForImage(width, height);
-  const larger = Math.max(1, MIN_SHORT_SIDE_PT / Math.min(size.width, size.height));
-  const scale = Math.min(larger, MAX_PAGE_SIDE_PT / Math.max(size.width, size.height));
+  const [across, along] = [Math.min(size.width, size.height), Math.max(size.width, size.height)];
+  // More than 50 times as long as it is wide, it would be a line on the page.
+  if (along * MIN_SHORT_SIDE_PT > across * MAX_PAGE_SIDE_PT) throw tiffTooLarge();
+  const scale = Math.min(Math.max(1, MIN_SHORT_SIDE_PT / across), MAX_PAGE_SIDE_PT / along);
   return { width: size.width * scale, height: size.height * scale };
 }
 
@@ -337,8 +339,8 @@ export async function normalizeToPdf(bytes: Uint8Array): Promise<Uint8Array> {
         if (cause instanceof ValidPayError) throw cause;
         throw new ValidPayError(
           "unsupported_file_type",
-          "Not every page of this TIFF could be read: the file may be damaged or cut off. " +
-            "Save it again, or save it as a PDF, and seal that file.",
+          "Not every page of this TIFF could be read: the file may be damaged or cut off, or stored in a way " +
+            "that is not supported. Save it again, or save it as a PDF, and seal that file.",
           { cause },
         );
       });
