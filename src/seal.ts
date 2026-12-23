@@ -60,7 +60,7 @@ import {
 } from "./crypto.js";
 import {
   buildVerifyUrl,
-  embedQr,
+  stampQr,
   readPdfPageSizes,
   resolveQrRect,
   resolveQrRectOnPage,
@@ -68,6 +68,7 @@ import {
   type QrPlacement,
 } from "./pdf.js";
 import { decideBrandedQr, PT_PER_MM } from "./brandedQr.js";
+import { aDocumentToRead } from "./closePage.js";
 import {
   isStampable,
   normalizeToPdf,
@@ -787,8 +788,9 @@ export async function sealDocumentWithHttp(
     // ── 4. Stamp the QR into the PDF (each page's own placement; multi-page
     // all-pages seals carry the display-only `&p=` page tag per page) ─────
     let stamped: Uint8Array = bytes;
+    const toRead = aDocumentToRead();
     for (const page of targetPages) {
-      stamped = await embedQr(stamped, {
+      stamped = await stampQr(stamped, {
         retrievalId: intentId,
         key: shareA,
         placement: placementFor.get(page)!,
@@ -796,7 +798,7 @@ export async function sealDocumentWithHttp(
         tenant,
         qrMac,
         ...(pageTagged ? { pageTag: page } : {}),
-      });
+      }, toRead);
     }
 
     // ── 5. Record WHERE the authentic QR lives, in the commit contract's

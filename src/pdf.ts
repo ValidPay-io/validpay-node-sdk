@@ -30,7 +30,8 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
-import { giveItsOwnList, type LibOfLists, type PageWithList } from "./ownList.js";
+import { aDocumentToRead, closeWhatIsLeftOpen, type LeftToRead, type LibOfSteps, type PageWithSteps } from "./closePage.js";
+import { giveItsOwnList } from "./ownList.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
@@ -297,7 +298,7 @@ let smallQrWarned = false;
  *
  * Requires the optional peer deps `pdf-lib` and `qrcode` (`npm i pdf-lib
  * qrcode`); it throws a `missing_dependency` ValidPayError if either is
- * absent. Works in Node and the browser (both libs are isomorphic).
+ * absent.
  *
  * @example
  * const { retrievalId, key } = await client.createFileIntent({ documentType: "invoice", file });
@@ -309,6 +310,15 @@ let smallQrWarned = false;
 export async function embedQr(
   pdf: Uint8Array,
   opts: EmbedQrOptions,
+): Promise<Uint8Array> {
+  return stampQr(pdf, opts, aDocumentToRead());
+}
+
+/** {@link embedQr} on one page after another of the same document: what is read of its pages' drawings counts together. */
+export async function stampQr(
+  pdf: Uint8Array,
+  opts: EmbedQrOptions,
+  toRead: LeftToRead,
 ): Promise<Uint8Array> {
   if (!(pdf instanceof Uint8Array) || pdf.length === 0) {
     throw new ValidPayError("invalid_argument", "pdf must be non-empty Uint8Array/Buffer bytes");
@@ -358,6 +368,7 @@ export async function embedQr(
   // this stays pixel-consistent with the console/website/checkbooks renderers.
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
   giveItsOwnList(pdfLib, page);
+  closeWhatIsLeftOpen(pdfLib, page, toRead);
   drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
   return doc.save();
 }
@@ -607,7 +618,7 @@ function hexToRgb01(hex: string): [number, number, number] {
 }
 
 interface PdfLibPage extends PageWithBoxes {
-  node: PageWithBoxes["node"] & PageWithList["node"];
+  node: PageWithBoxes["node"] & PageWithSteps["node"];
   drawRectangle: (o: {
     x: number;
     y: number;
@@ -621,7 +632,7 @@ interface PdfLibPage extends PageWithBoxes {
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
-interface PdfLibModule extends PageLib, LibOfLists {
+interface PdfLibModule extends PageLib, LibOfSteps {
   PDFDocument: {
     load: (bytes: Uint8Array) => Promise<{
       getPages: () => PdfLibPage[];
