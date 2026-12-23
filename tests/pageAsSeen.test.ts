@@ -470,7 +470,12 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     const read = (...pieces: string[]) => leftOpen(pieces.map((piece) => Uint8Array.from(Buffer.from(piece, "latin1"))));
     for (const { name, pieces, ...left } of LEFT_OPEN.words) expect(read(...pieces), name).toEqual(left);
     expect(() => read("BI /W 9 /H 1 /BPC 8 /CS /G ID \x01\x02"), "a picture without an end").toThrow();
-    expect(() => read("[".repeat(5_000)), "lists in lists without an end").toThrow();
+    // What stands where not everything was understood stays, though nothing stands unused in front of it.
+    for (const pieces of [["1 w", "Q 0 0 10 10 re f\n"], ["[ w Q ] 0 d "], ["] 1 w Q "]]) {
+      expect(read(...pieces), pieces.join("|")).toEqual({ stray: pieces.map(() => []), closings: "" });
+    }
+    expect(read("[".repeat(100) + "]".repeat(100))).toEqual({ stray: [[]], closings: "" });
+    for (const many of [101, 5_000]) expect(() => read("[".repeat(many) + "]".repeat(many)), `${many} lists in each other`).toThrow();
     expect(read("(".repeat(1_000)).closings).toBe(`\n${")".repeat(1_000)}\n`);
     for (const drawing of ["(".repeat(1_001), `${"q ".repeat(1_000)}(a`]) expect(() => read(drawing), "more left open than any real one").toThrow();
   });
