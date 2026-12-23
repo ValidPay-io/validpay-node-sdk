@@ -30,6 +30,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
+import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
 
@@ -51,6 +52,9 @@ export type QrUnit = "pt" | "mm" | "in";
  * So `{ anchor: "bottom-right", x: 36, y: 36, width: 90 }` is a 90pt QR sitting
  * 36pt in from the bottom and right edges — and it stays bottom-right on any
  * page size. The default `top-left` anchor reads like screen coordinates.
+ *
+ * The page is the page as a viewer SHOWS it: a page that is cropped (/CropBox) or
+ * turned (/Rotate) is measured, and stamped, the way its reader sees it.
  */
 export interface QrPlacement {
   /** 1-based page number. Default `1`. */
@@ -326,8 +330,8 @@ export async function embedQr(
     );
   }
   const page = pages[pageIndex]!;
-  const { width, height } = page.getSize();
-  const rect = resolveQrRect(opts.placement, width, height);
+  const seen = pageAsSeen(pdfLib, page);
+  const rect = resolveQrRectOnPage(opts.placement, seen);
 
   if (rect.size < MIN_RECOMMENDED_QR_PT && !smallQrWarned) {
     smallQrWarned = true;
@@ -337,19 +341,36 @@ export async function embedQr(
         "(1in) recommended minimum; it may be hard to scan once printed.",
     );
   }
-  if (rect.x < 0 || rect.y < 0 || rect.x + rect.size > width || rect.y + rect.size > height) {
-    throw new ValidPayError(
-      "invalid_argument",
-      "placement puts the QR (partly) off the page — check x/y/width against the page size",
-    );
-  }
 
   // The branded contract decides EC level + mark from payload and printed
   // size; the mark's geometry is parsed back out of the contract's own SVG so
   // this stays pixel-consistent with the console/website/checkbooks renderers.
   const built = await buildBrandedQr(qrcode, url, rect.size, q);
-  drawQrVector(page, pdfLib.rgb, rect, built, q);
+  drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
   return doc.save();
+}
+
+/** A millionth of a point: pdf.js and pdf-lib may differ in a page's last digit. */
+const LAST_DIGIT_PT = 1e-6;
+
+/**
+ * {@link resolveQrRect} on a page of this size, refused when the QR would lie
+ * (partly) off it. `sealDocument` asks before it reserves an identity.
+ */
+export function resolveQrRectOnPage(placement: QrPlacement, page: PdfPageSize): ResolvedQrRect {
+  const rect = resolveQrRect(placement, page.width, page.height);
+  if (
+    rect.x < -LAST_DIGIT_PT ||
+    rect.y < -LAST_DIGIT_PT ||
+    rect.x + rect.size > page.width + LAST_DIGIT_PT ||
+    rect.y + rect.size > page.height + LAST_DIGIT_PT
+  ) {
+    throw new ValidPayError(
+      "invalid_argument",
+      "placement puts the QR (partly) off the page — check x/y/width against the page size",
+    );
+  }
+  return rect;
 }
 
 /**
@@ -373,7 +394,7 @@ export async function renderBrandedQrSvg(
   return { svg, branding };
 }
 
-/** One page's media-box size, in points. */
+/** One page's size as a viewer shows it (its crop and its turn counted), in points. */
 export interface PdfPageSize {
   width: number;
   height: number;
@@ -389,9 +410,12 @@ export async function readPdfPageSizes(pdf: Uint8Array): Promise<PdfPageSize[]> 
   if (!(pdf instanceof Uint8Array) || pdf.length === 0) {
     throw new ValidPayError("invalid_argument", "pdf must be non-empty Uint8Array/Buffer bytes");
   }
-  const { PDFDocument } = await loadPdfLib();
-  const doc = await PDFDocument.load(pdf);
-  return doc.getPages().map((p) => p.getSize());
+  const pdfLib = await loadPdfLib();
+  const doc = await pdfLib.PDFDocument.load(pdf);
+  return doc.getPages().map((p) => {
+    const { width, height } = pageAsSeen(pdfLib, p);
+    return { width, height };
+  });
 }
 
 // ── internals ───────────────────────────────────────────────────────────────
@@ -464,10 +488,11 @@ async function buildBrandedQr(
  * dark modules as merged horizontal-run rectangles, and — when branded — the
  * KeyHalve mark, whose disc/split geometry is parsed from the contract's own
  * injected SVG (so the mark placed here is BY CONSTRUCTION the one the other
- * renderers show).
+ * renderers show). `rect` is on the page as shown; every piece is drawn upright there.
  */
 function drawQrVector(
   page: PdfLibPage,
+  seen: PageAsSeen,
   rgb: PdfLibRgb,
   rect: ResolvedQrRect,
   built: BuiltQr,
@@ -478,15 +503,17 @@ function drawQrVector(
   const n = built.matrix.size;
   const cells = n + 2 * built.margin;
   const pitch = rect.size / cells;
+  const box = (x: number, y: number, width: number, height: number, color: unknown): void =>
+    page.drawRectangle({
+      ...seen.at(x, y),
+      width: seen.length(width),
+      height: seen.length(height),
+      rotate: seen.rotate,
+      color,
+    });
 
   // Background (quiet zone included) — opaque for scanner contrast.
-  page.drawRectangle({
-    x: rect.x,
-    y: rect.y,
-    width: rect.size,
-    height: rect.size,
-    color: lightColor,
-  });
+  box(rect.x, rect.y, rect.size, rect.size, lightColor);
 
   // Dark modules, horizontal runs merged into single rectangles.
   const data = built.matrix.data;
@@ -499,13 +526,13 @@ function drawQrVector(
       }
       let end = col;
       while (end < n && data[row * n + end]) end++;
-      page.drawRectangle({
-        x: rect.x + (built.margin + col) * pitch,
-        y: rect.y + rect.size - (built.margin + row + 1) * pitch,
-        width: (end - col) * pitch,
-        height: pitch,
-        color: darkColor,
-      });
+      box(
+        rect.x + (built.margin + col) * pitch,
+        rect.y + rect.size - (built.margin + row + 1) * pitch,
+        (end - col) * pitch,
+        pitch,
+        darkColor,
+      );
       col = end;
     }
   }
@@ -523,18 +550,20 @@ function drawQrVector(
   );
   if (!circle || !split) return; // mark shape unexpectedly absent — QR stays scannable
   page.drawCircle({
-    x: rect.x + parseFloat(circle[1]!) * pitch,
-    y: rect.y + rect.size - parseFloat(circle[2]!) * pitch,
-    size: parseFloat(circle[3]!) * pitch,
+    ...seen.at(
+      rect.x + parseFloat(circle[1]!) * pitch,
+      rect.y + rect.size - parseFloat(circle[2]!) * pitch,
+    ),
+    size: seen.length(parseFloat(circle[3]!) * pitch),
     color: lightColor,
   });
-  page.drawRectangle({
-    x: rect.x + parseFloat(split[1]!) * pitch,
-    y: rect.y + rect.size - (parseFloat(split[2]!) + parseFloat(split[4]!)) * pitch,
-    width: parseFloat(split[3]!) * pitch,
-    height: parseFloat(split[4]!) * pitch,
-    color: darkColor,
-  });
+  box(
+    rect.x + parseFloat(split[1]!) * pitch,
+    rect.y + rect.size - (parseFloat(split[2]!) + parseFloat(split[4]!)) * pitch,
+    parseFloat(split[3]!) * pitch,
+    parseFloat(split[4]!) * pitch,
+    darkColor,
+  );
 }
 
 /** `#RGB` / `#RRGGBB` / `#RRGGBBAA` → [r, g, b] in 0..1 (alpha ignored —
@@ -560,13 +589,13 @@ function hexToRgb01(hex: string): [number, number, number] {
   ];
 }
 
-interface PdfLibPage {
-  getSize: () => { width: number; height: number };
+interface PdfLibPage extends PageWithBoxes {
   drawRectangle: (o: {
     x: number;
     y: number;
     width: number;
     height: number;
+    rotate: unknown;
     color: unknown;
   }) => void;
   drawCircle: (o: { x: number; y: number; size: number; color: unknown }) => void;
@@ -574,7 +603,7 @@ interface PdfLibPage {
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
-interface PdfLibModule {
+interface PdfLibModule extends PageLib {
   PDFDocument: {
     load: (bytes: Uint8Array) => Promise<{
       getPages: () => PdfLibPage[];

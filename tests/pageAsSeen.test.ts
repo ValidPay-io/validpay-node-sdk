@@ -1,0 +1,273 @@
+/**
+ * The QR lands where the reader of the page sees it, upright, on the part of the
+ * page that is shown (src/pageAsSeen.ts). A PDF page can be shown turned
+ * (/Rotate), cropped (/CropBox), in a unit of its own (/UserUnit), and its sheet
+ * can begin elsewhere than at 0,0.
+ *
+ * The pages are those of tests/pages-as-seen.json, which the website, the API and
+ * the Python kit hold themselves to as well. Every stamped file is read back with
+ * pdf.js, the way a viewer shows it: the QR's square, and each of its dark modules,
+ * so a QR on its side or mirrored would be noticed too.
+ */
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import QRCode from "qrcode";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import { ValidPayClient } from "../src/client.js";
+import { extractAutoObstacles } from "../src/autoPlace.js";
+import { embedQr, readPdfPageSizes, type QrAnchor } from "../src/pdf.js";
+
+interface Sheet {
+  name: string;
+  page: string;
+  file?: string;
+  plain?: boolean;
+  broken?: boolean;
+  seen: [number, number];
+}
+const { pages: SHEETS } = JSON.parse(
+  readFileSync(new URL("./pages-as-seen.json", import.meta.url), "utf8"),
+) as { pages: Sheet[] };
+const sheet = (name: string): Sheet => SHEETS.find((s) => s.name === name)!;
+/** Those that can stand in one file (what is written for the whole file would count for all). */
+const TOGETHER = SHEETS.filter((s) => !s.file);
+
+/** A PDF of these pages, written by hand: exactly what the table says, and nothing else. */
+function pdfOf(sheets: Sheet[], drawn: string[] = []): Uint8Array {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count ${sheets.length} /Kids [${sheets.map((_, i) => `${3 + 2 * i} 0 R`).join(" ")}] ${sheets[0]!.file ?? ""} >>`,
+    ...sheets.flatMap((s, i) => {
+      const ink = drawn[i] ?? "";
+      return [
+        `<< /Type /Page /Parent 2 0 R ${s.page} /Resources << >> /Contents ${4 + 2 * i} 0 R >>`,
+        `<< /Length ${ink.length} >>\nstream\n${ink}\nendstream`,
+      ];
+    }),
+  ];
+  let text = "%PDF-1.7\n";
+  const starts = objects.map((o, i) => {
+    const at = text.length;
+    text += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return at;
+  });
+  const xref = text.length;
+  text += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${starts.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`;
+  text += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(text, "latin1"));
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+interface Shown {
+  width: number;
+  height: number;
+  /** Every filled shape, from the page's top left corner as shown, in the order drawn, with its grey. */
+  shapes: Array<Box & { dark: boolean }>;
+}
+const times = (m: ArrayLike<number>, n: ArrayLike<number>) => pdfjs.Util.transform(Array.from(m), Array.from(n)) as number[];
+
+/** Every page as pdf.js shows it. */
+async function asShown(bytes: Uint8Array): Promise<Shown[]> {
+  const task = pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, useSystemFonts: false, verbosity: 0 });
+  const doc = await task.promise;
+  const out: Shown[] = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    const view = page.getViewport({ scale: 1 });
+    const ops = await page.getOperatorList();
+    const shapes: Shown["shapes"] = [];
+    const kept: Array<[number[], boolean]> = [];
+    let m: number[] = Array.from(view.transform as number[]);
+    let dark = true;
+    ops.fnArray.forEach((fn: number, i: number) => {
+      const args = ops.argsArray[i] as unknown[];
+      if (fn === pdfjs.OPS.save) kept.push([m, dark]);
+      else if (fn === pdfjs.OPS.restore) [m, dark] = kept.pop() ?? [m, dark];
+      else if (fn === pdfjs.OPS.transform) m = times(m, args as unknown as number[]);
+      else if (fn === pdfjs.OPS.setFillRGBColor) dark = !/^#f/i.test(String(args[0]));
+      else if (fn === pdfjs.OPS.constructPath) {
+        // The path's own bounds: least x, least y, most x, most y.
+        const box = [...args].reverse().find((a) => a !== null && typeof a === "object" && (a as ArrayLike<number>).length === 4) as ArrayLike<number> | undefined;
+        if (!box) return;
+        const at = (x: number, y: number) => [m[0]! * x + m[2]! * y + m[4]!, m[1]! * x + m[3]! * y + m[5]!] as const;
+        const [ax, ay] = at(box[0]!, box[1]!);
+        const [bx, by] = at(box[2]!, box[3]!);
+        shapes.push({ x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(ax - bx), height: Math.abs(ay - by), dark });
+      }
+    });
+    out.push({ width: view.width, height: view.height, shapes });
+  }
+  await task.destroy();
+  return out;
+}
+
+const ID = "vp_turned000001";
+const KEY = "A".repeat(43) + "=";
+const URL_OF_IT = `https://verify.keyhalve.com/verify/${ID}#key=${"A".repeat(43)}`;
+
+/** One QR of `url`, its square at these places from the page's top left as shown, wholly on the page, every module in its own place. Says whether it carries the mark. */
+function expectQr(page: Shown, want: { left: number; top: number; size: number }, url: string, what: string): boolean {
+  const [ground, ...rest] = page.shapes;
+  expect(ground, `${what}: a QR is on the page`).toBeDefined();
+  expect(ground!.dark, `${what}: its light ground first`).toBe(false);
+  for (const [name, got, should] of [
+    ["left", ground!.x, want.left],
+    ["top", ground!.y, want.top],
+    ["width", ground!.width, want.size],
+    ["height", ground!.height, want.size],
+  ] as const) {
+    expect(got, `${what}: the QR's ${name}`).toBeCloseTo(should, 2);
+  }
+  expect(ground!.x >= -0.01 && ground!.y >= -0.01 && ground!.x + ground!.width <= page.width + 0.01 && ground!.y + ground!.height <= page.height + 0.01, `${what}: wholly on the page shown`).toBe(true);
+  // The modules, read back from the bars: what is dark on the page is dark in the QR, in the same row and column.
+  const marked = rest.filter((s) => !s.dark).length > 0;
+  const { modules } = QRCode.create(url, { errorCorrectionLevel: marked ? "H" : "M" });
+  const pitch = want.size / (modules.size + 4);
+  const read = new Uint8Array(modules.size * modules.size);
+  for (const bar of marked ? rest.slice(0, -2) : rest) {
+    const row = Math.round((bar.y - want.top) / pitch) - 2;
+    const from = Math.round((bar.x - want.left) / pitch) - 2;
+    expect(bar.height, `${what}: a bar is one module high`).toBeCloseTo(pitch, 2);
+    for (let c = from; c < from + Math.round(bar.width / pitch); c++) read[row * modules.size + c] = 1;
+  }
+  expect(Buffer.from(read).equals(Buffer.from(modules.data)), `${what}: every module where the QR has it, upright`).toBe(true);
+  return marked;
+}
+
+const CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"] as QrAnchor[];
+const cornerOf = (anchor: QrAnchor, [w, h]: [number, number], inset: number, size: number) => ({
+  left: anchor.endsWith("left") ? inset : w - inset - size,
+  top: anchor.startsWith("top") ? inset : h - inset - size,
+  size,
+});
+
+describe("a QR stands where the page's reader sees it", () => {
+  for (const s of SHEETS) {
+    it(s.name, async () => {
+      const pdf = pdfOf([s]);
+      const [blank] = await asShown(pdf);
+      expect([blank!.width, blank!.height], "what a viewer shows").toEqual(s.seen);
+      expect(await readPdfPageSizes(pdf)).toEqual([{ width: s.seen[0], height: s.seen[1] }]);
+      for (const anchor of CORNERS) {
+        // For this link 60 pt carries the plain QR, 100 pt the one with the mark.
+        for (const width of [60, 100]) {
+          const stamped = await embedQr(pdf, { retrievalId: ID, key: KEY, placement: { anchor, x: 36, y: 36, width } });
+          const [page] = await asShown(stamped);
+          expect(expectQr(page!, cornerOf(anchor, s.seen, 36, width), URL_OF_IT, `${anchor}, ${width} pt`)).toBe(width === 100);
+        }
+      }
+    });
+  }
+
+  it("a file of all these pages: each gets its QR where its own reader sees it", async () => {
+    let pdf = pdfOf(TOGETHER);
+    for (const [i] of TOGETHER.entries()) {
+      pdf = await embedQr(pdf, { retrievalId: ID, key: KEY, placement: { page: i + 1, anchor: "bottom-right", x: 18, y: 18, width: 72 } });
+    }
+    const pages = await asShown(pdf);
+    expect(pages).toHaveLength(TOGETHER.length);
+    for (const [i, s] of TOGETHER.entries()) expectQr(pages[i]!, cornerOf("bottom-right", s.seen, 18, 72), URL_OF_IT, s.name);
+  });
+
+  it("a page that says nothing of itself is drawn on as before: no turn, the same numbers", async () => {
+    const plain = SHEETS.filter((s) => s.plain);
+    expect(plain).toHaveLength(1);
+    const { PDFDocument, PDFRawStream, decodePDFRawStream, PDFArray } = await import("pdf-lib");
+    const stamped = await embedQr(pdfOf(plain), { retrievalId: ID, key: KEY, placement: { anchor: "bottom-right", x: 36, y: 36, width: 72 } });
+    const page = (await PDFDocument.load(stamped)).getPage(0);
+    const contents = page.node.Contents() as InstanceType<typeof PDFArray>;
+    const last = contents.lookup(contents.size() - 1);
+    const drawn = Buffer.from(decodePDFRawStream(last as InstanceType<typeof PDFRawStream>).decode()).toString("latin1");
+    const turns = [...drawn.matchAll(/^(\S+) (\S+) (\S+) (\S+) (\S+) (\S+) cm$/gm)].map((m) => m.slice(1, 7).map(Number));
+    expect(turns.length).toBeGreaterThan(3);
+    for (const [a, b, c, d] of turns) expect([a, b, c, d]).toEqual([1, 0, 0, 1]);
+    expect(turns[0]).toEqual([1, 0, 0, 1, 504, 36]);
+  });
+
+  it("a place that is off the page shown is refused, though the sheet would have room for it", async () => {
+    const check = pdfOf([sheet("cropped to a check")]);
+    await expect(embedQr(check, { retrievalId: ID, key: KEY, placement: { x: 300, y: 300, width: 72 } })).rejects.toThrow("off the page");
+    await expect(embedQr(check, { retrievalId: ID, key: KEY, placement: { x: 440, y: 20, width: 72 } })).rejects.toThrow("off the page");
+  });
+});
+
+/** The API, as far as a seal needs it; what it was asked stays readable. */
+function api() {
+  const asked: string[] = [];
+  let commit: Record<string, unknown> = {};
+  const fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+    asked.push(String(url).replace(/^.*\/v1/, "/v1"));
+    if (String(url).endsWith("/commit")) commit = JSON.parse(String(init!.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ intent_id: ID, retrieval_id: ID, qr_mac: "Ab3dEf5h", status: "active" }), { status: 201, headers: { "Content-Type": "application/json" } });
+  });
+  const client = new ValidPayClient({ apiKey: "test_key", baseUrl: "https://api.example.test", fetch: fetch as unknown as typeof globalThis.fetch });
+  return { client, asked, committed: () => commit as { qr_placement: { page: number; x: number; y: number; width: number } } };
+}
+
+describe("sealDocument on such pages", () => {
+  for (const s of SHEETS) {
+    it(`${s.name}: sealed at the default corner and by "auto", and the record says where the QR is seen`, async () => {
+      for (const placement of [undefined, "auto"] as const) {
+        const { client, committed } = api();
+        const sealed = await client.sealDocument({ file: Buffer.from(pdfOf([s])), documentType: "invoice", ...(placement ? { placement } : {}) });
+        const [page] = await asShown(sealed.sealedPdf);
+        const auto = sealed.autoPlacement?.[0];
+        const size = auto ? auto.widthPt : 72;
+        const want = auto ? { left: auto.x, top: auto.y, size } : cornerOf("bottom-right", s.seen, 36, 72);
+        expectQr(page!, want, sealed.verifyUrl, placement ?? "default corner");
+        // "auto" on an empty page: the lower right corner, as a reader sees it.
+        if (auto) expect([auto.anchorTried, auto.x + size, auto.y + size]).toEqual(["bottom-right", s.seen[0] - 18, s.seen[1] - 18]);
+        const { qr_placement: record } = committed();
+        expect(record.page).toBe(1);
+        expect((record.x / 100) * s.seen[0], "the record, from the left").toBeCloseTo(want.left + size / 2, 1);
+        expect((record.y / 100) * s.seen[1], "the record, from the top").toBeCloseTo(want.top + size / 2, 1);
+        expect(record.width).toBe(Math.round(size));
+      }
+    });
+  }
+
+  it("a picture in the corner a reader sees: the automatic place keeps off it, turned or cropped", async () => {
+    // One black box, 100 x 90 as shown, 5 pt in from the lower right corner as shown.
+    for (const [name, x, y, w, h] of [
+      ["a plain Letter page", 507, 5, 100, 90],
+      ["turned 90", 697, 507, 90, 100],
+      ["turned 180", 5, 697, 100, 90],
+      ["turned 270", 5, 5, 90, 100],
+      ["cropped to a check", 417, 505, 100, 90],
+      ["cropped and turned 90", 193, 427, 90, 100],
+      ["a sheet that begins at 1000, -200", 1507, -195, 100, 90],
+      ["a unit of its own, two points long", 253.5, 2.5, 50, 45],
+    ] as const) {
+      const s = sheet(name);
+      const pdf = pdfOf([s], [`0 g ${x} ${y} ${w} ${h} re f`]);
+      const [read] = await extractAutoObstacles(pdf, [1]);
+      const { obstacles } = read!;
+      expect(obstacles, name).toHaveLength(1);
+      for (const [k, v] of Object.entries({ x: s.seen[0] - 105, y: s.seen[1] - 95, width: 100, height: 90 })) {
+        expect(obstacles[0]![k as keyof Box], `${name}: the box's ${k}`).toBeCloseTo(v, 3);
+      }
+      const { client } = api();
+      const { autoPlacement } = await client.sealDocument({ file: Buffer.from(pdf), documentType: "invoice", placement: "auto" });
+      const [d] = autoPlacement!;
+      expect(d!.fallback, name).toBe(false);
+      expect(d!.x + d!.widthPt <= s.seen[0] - 105 || d!.y + d!.widthPt <= s.seen[1] - 95, `${name}: the QR at ${d!.x}, ${d!.y} keeps off the picture`).toBe(true);
+    }
+  });
+
+  it("a place that is off its page is refused before anything is reserved", async () => {
+    const check = Buffer.from(pdfOf([sheet("cropped to a check")]));
+    const stamp = Buffer.from(pdfOf([{ name: "a stamp", page: "/MediaBox [0 0 50 40]", seen: [50, 40] }]));
+    const mixed = Buffer.from(pdfOf([sheet("a plain Letter page"), sheet("cropped to a check")]));
+    for (const [file, more] of [
+      [check, { placement: { x: 300, y: 300, width: 72 } }],
+      [mixed, { placement: { x: 300, y: 300, width: 72 }, allPages: true }],
+      [stamp, {}],
+      [stamp, { placement: "auto" as const }],
+      [stamp, { placement: { mode: "auto" as const, qrWidthPt: 72 } }],
+    ] as const) {
+      const { client, asked } = api();
+      await expect(client.sealDocument({ file, documentType: "invoice", ...more })).rejects.toThrow("off the page");
+      expect(asked).toEqual([]);
+    }
+  });
+});
