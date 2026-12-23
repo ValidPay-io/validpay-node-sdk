@@ -14,6 +14,7 @@ import { PDFDocument } from "pdf-lib";
 import {
   detectInputType,
   describeInputType,
+  isStampable,
   normalizeToPdf,
   pageSizeForImage,
 } from "../src/imageInput.js";
@@ -70,6 +71,28 @@ describe("detectInputType (magic bytes, never the extension)", () => {
     const docx = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]); // PK..
     expect(detectInputType(docx)).toBe("office-zip");
     expect(detectInputType(new Uint8Array([1, 2, 3, 4, 5]))).toBe("unknown");
+  });
+
+  it("what a file begins with says what it is, also when a whole PDF lies in it: a ZIP of two PDFs is no PDF", async () => {
+    // A ZIP that holds its files as they are, not packed. (By the PDF's mark pdf-lib reads the last one of them alone.)
+    const stored = (name: string, data: Uint8Array) => {
+      const head = Buffer.alloc(30);
+      head.write("PK\x03\x04", 0, "latin1");
+      head.writeUInt16LE(10, 4);
+      head.writeUInt32LE(data.length, 18);
+      head.writeUInt32LE(data.length, 22);
+      head.writeUInt16LE(name.length, 26);
+      return Buffer.concat([head, Buffer.from(name), data]);
+    };
+    const pdf = await blankPdf();
+    const zip = Buffer.concat([stored("first.pdf", pdf), stored("second.pdf", pdf)]);
+    expect(zip.indexOf("%PDF-")).toBeLessThan(100);
+    expect([detectInputType(zip), isStampable(zip)]).toEqual(["office-zip", false]); // Sealed whole, with a certificate.
+    await expect(normalizeToPdf(zip)).rejects.toMatchObject({ code: "unsupported_file_type" });
+    // A picture with a PDF behind its first bytes is the picture.
+    for (const type of ["png", "jpeg", "gif", "webp", "tiff"] as const) {
+      expect(detectInputType(Buffer.concat([(await makeImage(type)).subarray(0, 16), pdf])), type).toBe(type);
+    }
   });
 
   it("goes by CONTENT: PNG bytes labeled .pdf are still png; PDF bytes labeled .jpg are still pdf", async () => {
