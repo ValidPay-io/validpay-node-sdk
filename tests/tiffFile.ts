@@ -9,8 +9,14 @@ export interface TiffPicture {
   /** No page of its own, but beside one: 1 a smaller copy, 4 a mask (tag 254); or a
    *  smaller copy by the older tag (255). */
   beside?: 1 | 4 | "the older tag";
-  /** Pixels to the inch, when it states them. */
-  dpi?: number;
+  /** Pixels to the inch, when it states them: across and down, or one for both. */
+  dpi?: number | [across: number, down: number];
+  /** What they are counted by (tag 296): 2 the inch, 3 the centimetre, 1 nothing. */
+  unit?: 1 | 2 | 3;
+  /** How it is to be turned to be seen (tag 274): 1 as it is, 6 a quarter to the right ... */
+  turn?: number;
+  /** Further pictures under it (tag 330): 1 a smaller copy of it, 0 one of its own. */
+  under?: (0 | 1)[];
   /** The header alone, without the pixels: enough for whoever asks for the size. */
   headerOnly?: boolean;
 }
@@ -20,6 +26,7 @@ export function tiffOf(pictures: TiffPicture[], order: "II" | "MM" = "II"): Buff
   const u16 = (n: number) => (order === "II" ? [n & 255, n >> 8] : [n >> 8, n & 255]);
   const u32 = (n: number) => (order === "II" ? [...u16(n & 0xffff), ...u16(n >>> 16)] : [...u16(n >>> 16), ...u16(n & 0xffff)]);
   const SHORT = 3, LONG = 4, RATIONAL = 5;
+  const entry = (tag: number, type: number, count: number, value: number) => [...u16(tag), ...u16(type), ...u32(count), ...(type === SHORT && count === 1 ? [...u16(value), 0, 0] : u32(value))];
   const parts: Buffer[] = [Buffer.from([...Buffer.from(order), ...u16(42), ...u32(8)])];
   let at = 8;
   let first = { at: 0, samples: 1 };
@@ -28,10 +35,16 @@ export function tiffOf(pictures: TiffPicture[], order: "II" | "MM" = "II"): Buff
     const pixels = p.headerOnly || typeof p.is === "string" ? Buffer.alloc(0) : typeof p.is === "number" ? Buffer.alloc(p.width * p.height, p.is) : p.is;
     const samples = again ? first.samples : typeof p.is === "number" ? 1 : p.is.length / (p.width * p.height);
     const [colour, covers] = [samples > 2, samples % 2 === 0];
-    const entry = (tag: number, type: number, count: number, value: number) => [...u16(tag), ...u16(type), ...u32(count), ...(type === SHORT && count === 1 ? [...u16(value), 0, 0] : u32(value))];
-    const count = 10 + (p.beside ? 1 : 0) + (p.dpi ? 2 : 0) + (covers ? 1 : 0);
-    const extra = at + 2 + 12 * count + 4; // Bits a colour (four times 2 bytes), the resolution (8), then the pixels.
-    if (n === 0) first = { at: extra + 16, samples };
+    const [across, down] = Array.isArray(p.dpi) ? p.dpi : [p.dpi, p.dpi];
+    const under = p.under ?? [];
+    const count = 10 + (p.beside ? 1 : 0) + (across ? 3 : 0) + (under.length ? 1 : 0) + (covers ? 1 : 0);
+    // Behind the header: bits a colour (four times 2 bytes), the resolution (8 and 8), where the
+    // pictures under it stand (4 each), their headers (18 each, 2 to fill up), then the pixels.
+    const extra = at + 2 + 12 * count + 4;
+    const places = extra + 24;
+    const headers = places + 4 * under.length;
+    const drawn = headers + 20 * under.length;
+    if (n === 0) first = { at: drawn, samples };
     const entries = [
       ...(p.beside === "the older tag" ? [entry(255, SHORT, 1, 2)] : p.beside ? [entry(254, LONG, 1, p.beside)] : []),
       entry(256, LONG, 1, p.width),
@@ -39,18 +52,21 @@ export function tiffOf(pictures: TiffPicture[], order: "II" | "MM" = "II"): Buff
       colour ? entry(258, SHORT, samples, extra) : samples === 2 ? [...u16(258), ...u16(SHORT), ...u32(2), ...u16(8), ...u16(8)] : entry(258, SHORT, 1, 8),
       entry(259, SHORT, 1, 1),
       entry(262, SHORT, 1, colour ? 2 : 1),
-      entry(273, LONG, 1, again ? first.at : extra + 16),
-      entry(274, SHORT, 1, 1),
+      entry(273, LONG, 1, again ? first.at : drawn),
+      entry(274, SHORT, 1, p.turn ?? 1),
       entry(277, SHORT, 1, samples),
       entry(278, LONG, 1, p.height),
       entry(279, LONG, 1, p.width * p.height * samples),
-      ...(p.dpi ? [entry(282, RATIONAL, 1, extra + 8), entry(296, SHORT, 1, 2)] : []),
+      ...(across ? [entry(282, RATIONAL, 1, extra + 8), entry(283, RATIONAL, 1, extra + 16), entry(296, SHORT, 1, p.unit ?? 2)] : []),
+      ...(under.length ? [entry(330, LONG, under.length, under.length === 1 ? headers : places)] : []),
       ...(covers ? [entry(338, SHORT, 1, 2)] : []),
     ];
     const odd = pixels.length % 2;
-    const next = n + 1 < pictures.length ? extra + 16 + pixels.length + odd : 0;
-    const header = Buffer.from([...u16(count), ...entries.flat(), ...u32(next), ...u16(8), ...u16(8), ...u16(8), ...u16(8), ...u32(p.dpi ?? 0), ...u32(1)]);
-    parts.push(header, pixels, Buffer.alloc(odd));
+    const next = n + 1 < pictures.length ? drawn + pixels.length + odd : 0;
+    const hundredths = (value: number | undefined) => [...u32(Math.round((value ?? 0) * 100)), ...u32(100)];
+    const header = [...u16(count), ...entries.flat(), ...u32(next), ...u16(8), ...u16(8), ...u16(8), ...u16(8), ...hundredths(across), ...hundredths(down)];
+    const below = [...under.flatMap((_, m) => u32(headers + 20 * m)), ...under.flatMap((kind) => [...u16(1), ...entry(254, LONG, 1, kind), ...u32(0), 0, 0])];
+    parts.push(Buffer.from([...header, ...below]), pixels, Buffer.alloc(odd));
     at = next;
   });
   return Buffer.concat(parts);

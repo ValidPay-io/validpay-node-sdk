@@ -4,9 +4,9 @@
  * The seal pipeline (reserve → smart-place/branded-QR stamp → encrypt → commit)
  * runs on a PDF. To lift the "PDF-only" limit WITHOUT touching verify /
  * KeyHalve / the ceremony, an IMAGE input is first normalized IN MEMORY into a
- * single-page PDF whose one page IS the image (a TIFF of several pages into a PDF
- * of them all: tiffPages.ts); the existing pipeline then runs unchanged, so the
- * sealed artifact is a normal sealed PDF.
+ * single-page PDF whose one page IS the image (a TIFF into a PDF of all its pages:
+ * tiffPages.ts); the existing pipeline then runs unchanged, so the sealed artifact
+ * is a normal sealed PDF.
  *
  * Detection is by MAGIC BYTES, never the filename — a `.pdf` that is really a
  * PNG, or a `.jpg` that is really a PDF, is handled by its true bytes.
@@ -14,8 +14,8 @@
  * First-class, ZERO extra dependencies (pdf-lib, an existing optional peer,
  * embeds them natively): PDF (passthrough), PNG, JPEG.
  *
- * Needs the OPTIONAL `sharp` peer (lazy, Node-only), which transcodes to PNG in
- * memory first: WebP, TIFF, GIF (first frame). When `sharp` is unavailable
+ * Needs the OPTIONAL `sharp` peer (lazy, Node-only), which decodes in memory
+ * first: WebP, TIFF, GIF (first frame). When `sharp` is unavailable
  * (e.g. a browser bundle) these degrade with a clear, actionable error rather
  * than a crash.
  *
@@ -25,7 +25,7 @@
  * files, no filesystem writes — the transit-only guarantee holds.
  */
 
-import { tiffPagesAsPdf, type PdfLibForPages, type SharpForPages } from "./tiffPages.js";
+import { tiffAsPdf, type PdfLibForPages, type SharpForPages, type TiffPage } from "./tiffPages.js";
 import { ValidPayError } from "./types.js";
 
 /** What the magic bytes say the input actually is. */
@@ -252,14 +252,13 @@ export function pageSizeForImage(pxWidth: number, pxHeight: number): { width: nu
   return { width: w * scale, height: h * scale };
 }
 
-/** An image whose bytes cannot be read. */
-function undecodable(format: "png" | "jpeg" | "tiff", cause: unknown): ValidPayError {
-  return new ValidPayError(
-    "unsupported_file_type",
-    `The ${format.toUpperCase()} image could not be decoded — it may be corrupt or use an ` +
-      `unsupported variant. Re-export it as a standard PNG or JPEG.`,
-    { cause },
-  );
+/** A TIFF's page has the size it is printed at, so that a QR placed by inches is where it
+ *  was placed. (A small one, a receipt, is made larger, as any image is.) One whose file
+ *  states no resolution is laid out as any image. */
+function pageSizeForTiffPage({ width, height, printed }: TiffPage): { width: number; height: number } {
+  if (!printed) return pageSizeForImage(width, height);
+  const larger = Math.max(1, MIN_SHORT_SIDE_PT / Math.min(printed.width, printed.height));
+  return { width: printed.width * larger, height: printed.height * larger };
 }
 
 /** Embed a PNG/JPEG buffer as a single full-bleed page and return PDF bytes. */
@@ -286,7 +285,12 @@ async function embedImageAsPdf(
       page2.drawImage(rescued, { x: 0, y: 0, width: size2.width, height: size2.height });
       return doc2.save();
     } catch {
-      throw undecodable(format, cause);
+      throw new ValidPayError(
+        "unsupported_file_type",
+        `The ${format.toUpperCase()} image could not be decoded — it may be corrupt or use an ` +
+          `unsupported variant. Re-export it as a standard PNG or JPEG.`,
+        { cause },
+      );
     }
   }
   const size = pageSizeForImage(img.width, img.height);
@@ -300,8 +304,9 @@ async function embedImageAsPdf(
  *
  *   - PDF → returned unchanged (byte-identical) so the existing path is untouched.
  *   - PNG / JPEG → embedded as a single full-bleed page via pdf-lib (no extra dep).
- *   - WebP / TIFF / GIF(first frame) → transcoded to PNG via the optional `sharp`
- *     peer, then embedded. A TIFF of several pages: a PDF of all of them.
+ *   - WebP / GIF(first frame) → transcoded to PNG via the optional `sharp`
+ *     peer, then embedded.
+ *   - TIFF → a PDF of all its pages, via `sharp` as well.
  *   - HEIC/HEIF, Office documents, anything unrecognized → a clear
  *     `unsupported_file_type` (or `missing_dependency`) ValidPayError.
  *
@@ -319,10 +324,15 @@ export async function normalizeToPdf(bytes: Uint8Array): Promise<Uint8Array> {
   if (SHARP_IMAGE_TYPES.has(type)) {
     const sharp = await loadSharp(type);
     if (type === "tiff") {
-      const whole = await tiffPagesAsPdf(bytes, sharp, await loadPdfLib(), pageSizeForImage).catch((cause: unknown) => {
-        throw cause instanceof ValidPayError ? cause : undecodable("tiff", cause);
+      return tiffAsPdf(bytes, sharp, await loadPdfLib(), pageSizeForTiffPage).catch((cause: unknown) => {
+        if (cause instanceof ValidPayError) throw cause;
+        throw new ValidPayError(
+          "unsupported_file_type",
+          "Not every page of this TIFF could be read: the file may be damaged or cut off. " +
+            "Save it again, or save it as a PDF, and seal that file.",
+          { cause },
+        );
       });
-      if (whole) return whole;
     }
     // `animated: false` keeps only the first frame of a GIF. All in memory —
     // Buffer in, Buffer out.
