@@ -153,7 +153,7 @@ async function expectQr(page: Shown, want: { left: number; top: number; size: nu
   expect(Buffer.from(read).equals(Buffer.from(modules.data)), `${what}: every module where the QR has it, upright`).toBe(true);
   if (marked) {
     // The mark: a light disc in the middle of the QR, and a dark line down its middle.
-    const [disc, line] = rest.slice(-2) as [Box, Box];
+    const [disc, line] = [rest.at(-2)!, rest.at(-1)!];
     for (const [name, part] of Object.entries({ disc, line })) {
       expect(part.x + part.width / 2, `${what}: the mark's ${name}, across`).toBeCloseTo(want.left + want.size / 2, 1);
       expect(part.y + part.height / 2, `${what}: the mark's ${name}, down`).toBeCloseTo(want.top + want.size / 2, 1);
@@ -350,7 +350,8 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
   });
 
   it("a restore with nothing to restore: only the piece it stands in is written anew", async () => {
-    const pdf = await drawnPdf("1 0 0 1 50 50 cm\n", "1 w Q 0 0 10 10 re f\n", "0 0 20 20 re f\n");
+    // (The other two are not packed at all: written anew, they would be.)
+    const pdf = await drawnPdf(await packed("1 0 0 1 50 50 cm\n", {}), "1 w Q 0 0 10 10 re f\n", await packed("0 0 20 20 re f\n", {}));
     const [own, all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
     expect(own.map((piece, n) => same(piece, all[n + 1]!))).toEqual([true, false, true]);
     expect(stepsOf(all[2]!)).toBe("1 w   0 0 10 10 re f");
@@ -608,7 +609,7 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       const pdf = await doc.save();
       await task.destroy();
 
-      const [{ obstacles }] = (await extractAutoObstacles(pdf, [1])) as [{ obstacles: Array<Box & { descentPt?: number }> }];
+      const { obstacles } = (await extractAutoObstacles(pdf, [1]))[0]!;
       // The slanted one in small pieces, which leave its corners free: one box around it would not.
       const pieces = obstacles.slice(4);
       const [left, top] = [Math.min(...pieces.map((p) => p.x)), Math.min(...pieces.map((p) => p.y))];

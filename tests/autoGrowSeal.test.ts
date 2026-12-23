@@ -12,6 +12,8 @@
  *
  * The API is mocked (reserve/commit); all crypto + stamping is real.
  */
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { ValidPayClient } from "../src/client.js";
@@ -76,6 +78,11 @@ async function blankPdf(sizes: Array<[number, number]>): Promise<Uint8Array> {
   return doc.save();
 }
 
+/** The fonts that pdf.js brings along: the line under the QR then looks the same on every machine. */
+const FONTS = `${dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"))}/standard_fonts/`;
+/** Dots per point for the small QR. With its line under it jsQR finds it at 4 to 9 (40 keys of 40), and not at 10 or 11. */
+const SMALL = 6;
+
 /** Rasterize a page region (top-left-origin pt) and decode any QR in it. */
 async function decodeRegion(
   pdf: Uint8Array,
@@ -87,7 +94,7 @@ async function decodeRegion(
 ): Promise<string | null> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const { createCanvas } = await import("@napi-rs/canvas");
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf) }).promise;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf), standardFontDataUrl: FONTS }).promise;
   const page = await doc.getPage(pageNum);
   const viewport = page.getViewport({ scale });
   const cw = Math.ceil(viewport.width);
@@ -158,7 +165,7 @@ describe("sealDocument auto grow-to-fit (real embed + decode)", () => {
     expect(d.widthPt).toBeLessThan(74);
     expect(result.brandedQr.branded).toBe(false);
 
-    const decoded = await decodeRegion(result.sealedPdf, 1, d.x, d.y, d.widthPt, 10);
+    const decoded = await decodeRegion(result.sealedPdf, 1, d.x, d.y, d.widthPt, SMALL);
     expect(decoded).toBe(result.verifyUrl);
   });
 
@@ -187,7 +194,7 @@ describe("sealDocument auto grow-to-fit (real embed + decode)", () => {
     const url1 = result.pageVerifyUrls!.find((e) => e.page === 1)!.url;
     const url2 = result.pageVerifyUrls!.find((e) => e.page === 2)!.url;
     expect(await decodeRegion(result.sealedPdf, 1, p1!.x, p1!.y, p1!.widthPt, 4)).toBe(url1);
-    expect(await decodeRegion(result.sealedPdf, 2, p2!.x, p2!.y, p2!.widthPt, 10)).toBe(url2);
+    expect(await decodeRegion(result.sealedPdf, 2, p2!.x, p2!.y, p2!.widthPt, SMALL)).toBe(url2);
   });
 
   it("caller-explicit auto size (qrWidthPt) OVERRIDES grow-to-fit", async () => {

@@ -50,7 +50,7 @@ async function pagesOf(pdf: Uint8Array) {
         if (bits !== 1) return stored;
         const line = Math.ceil(width / 8);
         expect(stored.length).toBe(line * height);
-        return Buffer.alloc(width * height).map((_, n) => ((stored[Math.floor(n / width) * line + ((n % width) >> 3)]! << (n % width & 7)) & 128 ? 255 : 0));
+        return Buffer.from(Buffer.alloc(width * height).map((_, n) => ((stored[Math.floor(n / width) * line + ((n % width) >> 3)]! << (n % width & 7)) & 128 ? 255 : 0)));
       },
     };
   });
