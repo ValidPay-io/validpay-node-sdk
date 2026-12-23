@@ -3,7 +3,7 @@
  * printed at, and without a loss. No document comes back with fewer pages than it went
  * in: a file that does not say all its pages is refused, and so is one that does not fit.
  *
- * sharp never sees the file that came. It reads every header of a file each time that it
+ * sharp is not given the file that came. It reads every header of a file each time that it
  * opens it, and a file of 100 KB can have millions of entries in them, when its headers lie
  * in each other. So the headers are read here, within limits, and sharp is given each page
  * as a small TIFF of its own, written here (`alone`): in it what was read and checked, that

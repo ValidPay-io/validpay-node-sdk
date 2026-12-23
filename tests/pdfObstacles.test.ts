@@ -227,8 +227,11 @@ describe("text that does not stand upright on a level line", () => {
     // 1,111 lines in 18 pieces each, and one box for each of the others.
     const many = Array(3_000).fill(aslant(100));
     expect(await extractPageObstacles(pdfjs, fakePage({ textItems: many }))).toHaveLength(1_111 * 18 + 1_889);
-    // One as long as the way to the moon: its one box is around the whole page, and counts as its background.
-    expect(await extractPageObstacles(pdfjs, fakePage({ textItems: [aslant(1e12)] }))).toEqual([]);
+    // One as long as the way to the moon: one box, from where it begins to beyond the page's corner.
+    const [box, ...more] = await extractPageObstacles(pdfjs, fakePage({ textItems: [aslant(1e12)] }));
+    expect([more, box!.x + box!.width > W, box!.y < 0]).toEqual([[], true, true]);
+    expect(box!.x).toBeCloseTo(100 - 7.07, 2);
+    expect(box!.y + box!.height).toBeCloseTo(H - 300 + 7.07 / 4, 2);
   });
 
   it("level, with letters that come out under the line: pdf.js gives a font that is turned over like mirrored letters, so both sides count", async () => {
