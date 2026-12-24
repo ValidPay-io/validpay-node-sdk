@@ -171,7 +171,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   pdf.js exposes bounds; full-bleed boxes (≥ 90% page coverage) are treated
   as background. Both files are BYTE-IDENTICAL contract copies shared with
   validpay-mcp and validpay-website. Requires the new OPTIONAL peer
-  `pdfjs-dist` (auto only — everything else works without it; a clear
+  `pdfjs-dist` 4.10.38 or newer (auto only — everything else works without it; a clear
   `missing_dependency` error names the peer). `placement` accepts
   `"auto"` or `{ mode: "auto", page?, preferredAnchor?, qrWidthPt?,
   marginPt?, clearancePt?, minWidthPt? }`; the result gains
@@ -250,14 +250,6 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - `placement: "auto"` keeps off text that runs up, down or slanting across the
   page, and still uses the corners that a word across the page leaves free. It
   keeps `minWidthPt` when that is more than the mark needs.
-- `placement: "auto"` no longer unpacks the pictures of a page to learn where they
-  stand: scanned pages take a fraction of the time and memory. It asks for
-  `pdfjs-dist` 4.10.38 or newer: older ones do not count a page's own unit
-  (`/UserUnit`), and the QR of such a page landed elsewhere.
-- `allPages: true` reads and writes the document once for all its pages. Until now
-  it did so for every page anew, and a long document took minutes.
-- A long word in a certificate (a file name without spaces) goes on in the next
-  line, wherever it stands, and no longer runs under the QR beside it.
 - An unknown corner or unit, a page that is no whole number, an empty `tenant`
   and a verify page's address without `https://` or `http://` are refused
   (`invalid_argument`), by `sealDocument()` before anything is reserved, and so
