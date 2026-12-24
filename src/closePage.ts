@@ -102,10 +102,10 @@ export function closeWhatIsLeftOpen(lib: LibOfSteps, { node }: PageWithSteps, to
     return; // It cannot be read here: sealed as it is.
   }
   const { closings } = left;
-  // What is to be written anew must have come out exactly: the check sum says so, and letters
-  // have none of their own. Then nothing is taken out of the page.
+  // A `Q` is taken out when it is known to have nothing to close, and that could stand in any piece in front of it:
+  // all of them must have come out exactly. The check sum says so, and letters have none of their own.
   const inLetters = (ref: unknown) => packingOf(lib, (context.lookup(ref) as PdfStream).dict).includes("ASCII");
-  const exact = left.stray.every((places, n) => places.length === 0 || !inLetters(refs[n]));
+  const exact = !refs.some(inLetters);
   const stray = left.stray.map((places) => (exact ? places : []));
   if (!closings && stray.every((places) => places.length === 0)) return;
   const own = refs.map((ref, n) => {
