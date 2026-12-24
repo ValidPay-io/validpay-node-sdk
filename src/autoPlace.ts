@@ -122,11 +122,28 @@ interface PdfJsEntryLike extends PdfJsModuleLike {
   }): PdfJsLoadingTaskLike;
 }
 
-/** pdf.js on this PDF, for reading only. */
-export function openPdf(pdfjs: PdfJsEntryLike, pdf: Uint8Array): PdfJsLoadingTaskLike {
+/** The same PDF with nothing in its pictures: each is one dot, drawn where it was. */
+export async function withoutPictures(pdf: Uint8Array): Promise<Uint8Array> {
+  const { PDFDocument, PDFName, PDFNumber, PDFRawStream } = await import("pdf-lib");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false });
+  const says = { Type: "XObject", Subtype: "Image", Width: 1, Height: 1, ColorSpace: "DeviceGray", BitsPerComponent: 8 };
+  const dot = PDFRawStream.of(doc.context.obj(says), Uint8Array.of(0));
+  for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFRawStream) || object.dict.lookup(PDFName.of("Subtype")) !== PDFName.of("Image")) continue;
+    const sides = ["Width", "Height"].map((side) => object.dict.lookup(PDFName.of(side)));
+    // One that does not say its size is not drawn: it stays as it is.
+    if (sides.every((side) => side instanceof PDFNumber && side.asNumber())) doc.context.assign(ref, dot);
+  }
+  return doc.save({ useObjectStreams: false });
+}
+
+/** pdf.js on this PDF, for reading only. What is asked of it is where things stand, not what a picture
+ *  shows; and it would unpack every picture whole (a page scanned in colour: half a second, 40 MB). */
+export async function openPdf(pdfjs: PdfJsEntryLike, pdf: Uint8Array): Promise<PdfJsLoadingTaskLike> {
   return pdfjs.getDocument({
-    // pdf.js may transfer the buffer to its worker — hand it a copy.
-    data: new Uint8Array(pdf),
+    // pdf.js may transfer the buffer to its worker — hand it a copy. (Without pdf-lib, or where it
+    // cannot read the file, the whole PDF.)
+    data: new Uint8Array(await withoutPictures(pdf).catch(() => pdf)),
     useSystemFonts: true,
     isEvalSupported: false,
     disableFontFace: true,
@@ -189,7 +206,7 @@ export async function extractAutoObstacles(
   let task: PdfJsLoadingTaskLike;
   let doc: PdfJsDocumentLike;
   try {
-    task = openPdf(pdfjs, pdf);
+    task = await openPdf(pdfjs, pdf);
     doc = await task.promise;
   } catch (cause) {
     throw new ValidPayError(

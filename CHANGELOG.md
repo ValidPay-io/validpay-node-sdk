@@ -250,6 +250,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - `placement: "auto"` keeps off text that runs up, down or slanting across the
   page, and still uses the corners that a word across the page leaves free. It
   keeps `minWidthPt` when that is more than the mark needs.
+- `placement: "auto"` no longer unpacks the pictures of a page to learn where they
+  stand: scanned pages take a fraction of the time and memory. It asks for
+  `pdfjs-dist` 4.10.38 or newer: older ones do not count a page's own unit
+  (`/UserUnit`), and the QR of such a page landed elsewhere.
+- A long word in a certificate (a file name without spaces) goes on in the next
+  line, wherever it stands, and no longer runs under the QR beside it.
 - An unknown corner or unit, a page that is no whole number, an empty `tenant`
   and a verify page's address without `https://` or `http://` are refused
   (`invalid_argument`), by `sealDocument()` before anything is reserved, and so

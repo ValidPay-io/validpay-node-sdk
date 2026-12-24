@@ -36,10 +36,10 @@ export async function readInkInTime(
 ): Promise<PageObstacles[]> {
   const end = Date.now() + limits.totalMs;
   const out: PageObstacles[] = [];
-  let task: ReturnType<typeof openPdf> | undefined;
+  let task: Awaited<ReturnType<typeof openPdf>> | undefined;
   try {
     const pdfjs = await loadPdfjs();
-    task = openPdf(pdfjs, pdf);
+    task = await openPdf(pdfjs, pdf);
     const doc = await within(task.promise, limits.openMs);
     for (const page of pages) {
       const deadline = Math.min(end, Date.now() + limits.pageMs);
