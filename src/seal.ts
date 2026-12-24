@@ -38,7 +38,7 @@
  * has told (its answer is lost, a gateway answers in the API's place, the API
  * still works on it) may have registered the document: it is sent again, the
  * same bytes under the same identity, until the API says how it ended. So one
- * call never registers a document twice. Without an answer for three minutes:
+ * call never registers a document twice. Without an answer for some minutes:
  * `seal_not_confirmed`.
  */
 
@@ -931,7 +931,7 @@ export async function sealDocumentWithHttp(
     if (Object.keys(metadata).length > 0) body["metadata"] = metadata;
     Object.assign(body, window);
 
-    // ── 8. Commit — one automatic retry on network-shaped failures only ──
+    // ── 8. Commit, until it is known how it ended ─────────────────────────
     const data = await commitUntilKnown(http, body, intentId, reserve.verification_url);
 
     // Branded-QR (Prompt 158) decision for the canonical page's stamp —

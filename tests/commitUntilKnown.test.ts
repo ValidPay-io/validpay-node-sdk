@@ -54,8 +54,8 @@ const FILES = {
 
 /**
  * Seals one file. The commits are answered with `answers`, the last of them from
- * then on. The clock is a made-up one, so minutes take no time; it runs for a
- * quarter of an hour at most.
+ * then on. The clock is a made-up one, so minutes take no time. It goes in steps
+ * of half a second once the first call is out, for a quarter of an hour at most.
  */
 async function seal(
   answers: Answer[],
@@ -66,7 +66,7 @@ async function seal(
   /** When each commit went out, and when the call ended: seconds after the first one. */
   const sent: number[] = [];
   let [reserves, first, over, ended] = [0, 0, false, 0];
-  const seconds = () => (Date.now() - first) / 1000;
+  const seconds = () => (first ? (Date.now() - first) / 1000 : 0);
   const give = (one: Answer, init: RequestInit) => {
     if (one === "lost") throw new TypeError("fetch failed: socket hang up");
     if (one !== "never") return answer(one.status, one.body);
@@ -99,12 +99,13 @@ async function seal(
     over = true;
     ended = seconds();
   });
-  for (let i = 0; !over && i < 1_800; i++) await vi.advanceTimersByTimeAsync(500);
+  for (let i = 0; !over && i < 20_000 && seconds() < 900; i++) await vi.advanceTimersByTimeAsync(first ? 500 : 1);
   if (!over) throw new Error(`it did not end: ${bodies.length} commits`);
   return { ...(await end), sent, bodies, ended, reserves };
 }
 const sameBytes = (bodies: string[]) => bodies.every((b) => b === bodies[0]);
 
+vi.setConfig({ testTimeout: 20_000 });
 afterEach(() => {
   vi.useRealTimers();
 });
