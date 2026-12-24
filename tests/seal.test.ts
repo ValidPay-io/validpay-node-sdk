@@ -331,50 +331,6 @@ describe("sealDocument — one-call reserve→stamp→encrypt→commit", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("retries the commit ONCE on a network-shaped failure, then succeeds", async () => {
-    let commitAttempts = 0;
-    const { client, commitCalls } = mockApi({
-      onCommit: (call) => {
-        commitAttempts = call;
-        if (call === 1) throw new TypeError("fetch failed: socket hang up");
-        return commitResponse();
-      },
-    });
-
-    const result = await client.sealDocument({
-      file: await blankPdf(1),
-      documentType: "invoice",
-    });
-    expect(result.intentId).toBe(INTENT_ID);
-    expect(commitAttempts).toBe(2);
-    expect(commitCalls()).toBe(2);
-  });
-
-  it("after the single retry also fails, surfaces the held reservation (id + qr_mac) in the error", async () => {
-    const { client, commitCalls } = mockApi({
-      onCommit: () => {
-        throw new TypeError("fetch failed");
-      },
-    });
-
-    let caught: unknown;
-    try {
-      await client.sealDocument({ file: await blankPdf(1), documentType: "invoice" });
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toBeInstanceOf(ValidPayError);
-    const err = caught as ValidPayError;
-    expect(err.code).toBe("network_error");
-    expect(err.message).toMatch(/reservation is still held/i);
-    expect(err.details).toMatchObject({
-      reservation_id: INTENT_ID,
-      qr_mac: QR_MAC,
-      reservation_still_held: true,
-    });
-    expect(commitCalls()).toBe(2); // exactly one automatic retry
-  });
-
   it("does NOT retry non-network commit failures (e.g. reservation_expired) and marks the draft not held", async () => {
     const { client, commitCalls } = mockApi({
       onCommit: () =>
@@ -399,26 +355,6 @@ describe("sealDocument — one-call reserve→stamp→encrypt→commit", () => {
       reservation_still_held: false,
     });
     expect(commitCalls()).toBe(1); // no retry on contract errors
-  });
-
-  it("recovers a lost-response commit: network failure then already_committed on the retry = success", async () => {
-    const { client, commitCalls } = mockApi({
-      onCommit: (call) => {
-        if (call === 1) throw new TypeError("fetch failed: response lost");
-        return jsonResponse(409, {
-          error: "already_committed",
-          message: "This reservation was already committed.",
-        });
-      },
-    });
-
-    const result = await client.sealDocument({
-      file: await blankPdf(1),
-      documentType: "invoice",
-    });
-    expect(result.intentId).toBe(INTENT_ID);
-    expect(result.verificationUrl).toBe(RESERVE_VERIFICATION_URL);
-    expect(commitCalls()).toBe(2);
   });
 
   it("surfaces a rail_unavailable commit refusal with the reservation details (server keeps the draft held)", async () => {

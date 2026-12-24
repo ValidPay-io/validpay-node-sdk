@@ -105,9 +105,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   (non-PDF throws `unsupported_file_type`); `validFrom` is not part of the
   commit contract and throws `invalid_argument` (use `valid_until` only).
   Commit failures carry `details.reservation_id` / `details.qr_mac` (the
-  draft stays held server-side, 24 h TTL, fail-closed); network-shaped commit
-  failures are retried once automatically, and a retry answered
-  `already_committed` (lost response) is recovered as success.
+  draft stays held server-side, 24 h TTL, fail-closed). A commit whose end
+  nobody has told is sent again, the same bytes under the same id, until the API
+  says how it ended; without an answer for some minutes: `seal_not_confirmed`.
 - `readPdfPageSizes(pdf)` — page geometry helper (points) on the same lazy
   `pdf-lib` loader as `embedQr`; used to convert the canonical placement to
   the commit contract's center-percent `qr_placement` record.
