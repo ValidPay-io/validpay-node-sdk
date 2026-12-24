@@ -1,5 +1,5 @@
 {
-  "about": "Page drawings that leave something open, for whoever puts a QR on a page. pages: the pieces of a page's drawing. untouched: drawings whose own steps stay as they are, byte for byte. words: the pieces of a drawing, where in each piece a restore stands that has nothing to restore, and what is to be put behind the drawing. The bytes are written as Latin-1.",
+  "about": "Page drawings that leave something open, for whoever puts a QR on a page. pages: the pieces of a page's drawing (/L1 is a layer that is switched off). untouched: drawings whose own steps stay as they are, byte for byte. words: the pieces of a drawing, where in each piece a restore stands that has nothing to restore, and what is to be put behind the drawing. The bytes are written as Latin-1.",
   "pages": [
     {"name":"closes what it opens","pieces":["q 1 0 0 1 50 50 cm 0 0 100 100 re f Q"]},
     {"name":"a move and no save at all","pieces":["0.5 0 0 0.5 0 0 cm 0 0 100 100 re f"]},
@@ -24,6 +24,8 @@
     {"name":"all of it, in three pieces","pieces":["1 0 0 1 50 50 cm Q 0 0 10 10 re f % Q"," q q\n0 0 20 20 re W n","\nBT /F1 12 Tf (q \\) Q) Tj ET q % q"]},
     {"name":"a text object never closed","pieces":["0.5 0 0 0.5 0 0 cm 0 0 10 10 re f BT /F1 12 Tf (a) Tj"]},
     {"name":"a marked part never closed","pieces":["0.5 0 0 0.5 0 0 cm /Span BMC 0 0 10 10 re f"]},
+    {"name":"a layer never closed","pieces":["0.5 0 0 0.5 0 0 cm /OC /L1 BDC 0 0 10 10 re f"]},
+    {"name":"parts, a text object and a save, none closed","pieces":["/Span BMC q 0.5 0 0 0.5 0 0 cm 0 0 10 10 re f BT /P <</MCID 0>> BDC /F1 12 Tf (a) Tj"]},
     {"name":"a name as the last word","pieces":["2 0 0 2 0 0 cm 0 0 10 10 re f /F1"]},
     {"name":"the same, behind a restore too many","pieces":["2 0 0 2 0 0 cm 0 0 10 10 re f Q /F1"]},
     {"name":"a word nobody knows as the last one","pieces":["2 0 0 2 0 0 cm 0 0 10 10 re f xyz"]},
@@ -71,9 +73,9 @@
     {"name":"comments, each to its own line end","pieces":["q % Q\nQ % q\r1 w % q\r\n"],"stray":[[]],"closings":""},
     {"name":"a comment ends with a carriage return","pieces":["q % a\rQ"],"stray":[[]],"closings":""},
     {"name":"a comment without a line end","pieces":["q Q % q"],"stray":[[]],"closings":"\n"},
-    {"name":"a text without its end","pieces":["q (a (b"],"stray":[[]],"closings":"\n))\nQ\n"},
+    {"name":"a text without its end","pieces":["q (a (b"],"stray":[[]],"closings":"\n%)\n%)\nQ\n"},
     {"name":"a text of numbers without its end","pieces":["<4142"],"stray":[[]],"closings":"\n>\n"},
-    {"name":"a list without its end, a list in it","pieces":["[ 1 [ (a) (b"],"stray":[[]],"closings":"\n)]]\n"},
+    {"name":"a list without its end, a list in it","pieces":["[ 1 [ (a) (b"],"stray":[[]],"closings":"\n%)\n]\n]\n"},
     {"name":"a comment in a list without its end","pieces":["q [ 1 % 2"],"stray":[[]],"closings":"\n]\nQ\n"},
     {"name":"a list of names and values without its end: it may lack a value too","pieces":["q /Span << /K [ 1"],"stray":[[]],"closings":"\nQ\n"},
     {"name":"a text without its end behind a word nobody knows","pieces":["what (a "],"stray":[[]],"closings":""},
@@ -82,7 +84,12 @@
     {"name":"a picture: no restore is called one too many","pieces":["Q BI /W 1 /H 1 /BPC 8 /CS /G ID a EI Q "],"stray":[[]],"closings":""},
     {"name":"one with EI among its dots","pieces":["q BI /W 9 /H 1 /BPC 8 /CS /G ID a EI \u0001\u0002 q \u0003\nEI Q "],"stray":[[]],"closings":""},
     {"name":"a tab is not what stands behind its end","pieces":["q BI /W 19 /H 1 /BPC 8 /CS /G ID EI\tQ 1 1 1 1 1 1 1 \nEI"],"stray":[[]],"closings":"\nQ\n"},
-    {"name":"a text object and a marked part never closed: known, and left","pieces":["BT /Span BMC (a) Tj"],"stray":[[]],"closings":""},
+    {"name":"a text object and a marked part never closed","pieces":["BT /Span BMC (a) Tj"],"stray":[[]],"closings":"\nET\nEMC\n"},
+    {"name":"each closed","pieces":["/OC /L1 BDC BT /Span BMC (a) Tj EMC ET EMC "],"stray":[[]],"closings":""},
+    {"name":"an end too many of each, and then one that is missing","pieces":["EMC ET /OC /L1 BDC 1 w"],"stray":[[]],"closings":"\nEMC\n"},
+    {"name":"a mark at one point is no part","pieces":["/Span MP /Span /L1 DP"],"stray":[[]],"closings":""},
+    {"name":"all of it: what never ends, the text object, the parts, the saves","pieces":["q /OC /L1 BDC q BT /Span BMC [ (a"],"stray":[[]],"closings":"\n%)\n]\nET\nEMC\nEMC\nQ\nQ\n"},
+    {"name":"a text object and a part behind a word nobody knows","pieces":["what BT /Span BMC "],"stray":[[]],"closings":"\nET\nEMC\n"},
     {"name":"one whose dots are written as letters","pieces":["q BI /W 2 /H 2 /BPC 8 /CS /G /F /A85 ID zEI q z~>\nEI Q "],"stray":[[]],"closings":""},
     {"name":"the same by its long name","pieces":["q BI /W 2 /H 2 /BPC 8 /CS /G /F /ASCII85Decode ID zEI q z~>\nEI Q "],"stray":[[]],"closings":""},
     {"name":"a byte 80 in a name: a viewer that takes it for a space sees a save behind it","pieces":["/A\u0080q 1 w Q "],"stray":[[]],"closings":""},
@@ -95,6 +102,10 @@
     {"name":"in pieces: the same with an empty piece between them","pieces":["/GS0","","Q\n"],"stray":[[],[],[]],"closings":""},
     {"name":"in pieces: the same, and what is put behind it would be the name, too","pieces":["/GS0","Q",""],"stray":[[],[],[]],"closings":"\n"},
     {"name":"in pieces: no space where they meet: does the text end there","pieces":["(a\\",") Q\n"],"stray":[[],[]],"closings":""},
-    {"name":"in pieces: the closings are the same without a space","pieces":["q","q","\nQ"],"stray":[[],[],[]],"closings":"\nQ\n"}
+    {"name":"in pieces: the closings are the same without a space","pieces":["q","q","\nQ"],"stray":[[],[],[]],"closings":"\nQ\n"},
+    {"name":"in pieces: a text runs on into the next one: whether a space stands there is no matter","pieces":["q (a","b) Tj Q Q"],"stray":[[],[8]],"closings":""},
+    {"name":"in pieces: a comment does","pieces":["q % a","b\nQ Q"],"stray":[[],[4]],"closings":""},
+    {"name":"in pieces: a backslash takes the first sign of the next one: which that is, is not known","pieces":["(a\\",") 1 w Q\n"],"stray":[[],[]],"closings":""},
+    {"name":"in pieces: a text never ends, and a whole piece stands behind it","pieces":["q (a","q (b) Tj Q"],"stray":[[],[]],"closings":"\n%)\nQ\n"}
   ]
 }
