@@ -102,16 +102,20 @@ function matchAt(bytes: Uint8Array, offset: number, marker: number[]): boolean {
 }
 
 /** `%PDF-` within the first 1 KB, and nothing but text before it (the spec tolerates a small
- *  preamble, and so does pdf-lib). Other bytes there begin a file of another kind, which has a
- *  PDF in it, or several: an archive, an envelope with a signature. To be asked last: a
- *  picture can have a whole PDF in it, too. */
+ *  preamble, and so does pdf-lib), or nothing but control characters. The two together begin a
+ *  file of another kind, which has a PDF in it, or several: an archive, an envelope with a
+ *  signature. To be asked last: a picture can have a whole PDF in it, too. */
 function looksLikePdf(bytes: Uint8Array): boolean {
   const marker = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
   const limit = Math.min(bytes.length, 1024);
+  let text = false;
+  let control = false;
   for (let i = 0; i + marker.length <= limit; i++) {
     if (matchAt(bytes, i, marker)) return true;
-    // Of the control characters a tab, the ends of lines and pages, and what a printer's job begins with.
-    if (bytes[i]! < 0x20 && ![0x09, 0x0a, 0x0c, 0x0d, 0x1b].includes(bytes[i]!)) return false;
+    // A tab, the ends of lines and pages, and what a printer's job begins with can stand in either.
+    if (bytes[i]! >= 0x20) text = true;
+    else if (![0x09, 0x0a, 0x0c, 0x0d, 0x1b].includes(bytes[i]!)) control = true;
+    if (text && control) return false;
   }
   return false;
 }

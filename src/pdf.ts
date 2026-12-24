@@ -76,9 +76,9 @@ export interface QrPlacement {
 const UNIT_TO_PT: Record<QrUnit, number> = { pt: 1, mm: 72 / 25.4, in: 72 };
 const ANCHORS: readonly unknown[] = ["top-left", "top-right", "bottom-left", "bottom-right"] satisfies QrAnchor[];
 
-/** From plain JavaScript any word can come for a corner: one that nobody knows would mean another corner without a word. */
+/** From plain JavaScript any word can come for a corner: one that nobody knows would mean another corner without a word. (A null is none given.) */
 export function checkAnchor(name: string, anchor: unknown): void {
-  if (anchor !== undefined && !ANCHORS.includes(anchor)) {
+  if (anchor != null && !ANCHORS.includes(anchor)) {
     throw new ValidPayError("invalid_argument", `${name} must be one of: ${ANCHORS.join(", ")}`);
   }
 }
@@ -112,6 +112,17 @@ export interface VerifyUrlOptions {
    * single-page placements.
    */
   page?: number;
+}
+
+/** What a verify link says beside the identity. `sealDocument` asks before it reserves one. */
+export function checkVerifyOptions({ baseUrl, tenant }: VerifyUrlOptions): void {
+  if (tenant !== undefined && String(tenant).trim() === "") {
+    throw new ValidPayError("invalid_argument", "tenant must be non-empty when given");
+  }
+  // Without it no phone opens what the QR says.
+  if (baseUrl != null && !/^https?:\/\/[^/]/i.test(baseUrl)) {
+    throw new ValidPayError("invalid_argument", "the verify page's address must begin with https:// or http://");
+  }
 }
 
 /** base64 → base64url. Phone QR scanners and share-sheets mangle `+`, `/`,
@@ -155,9 +166,7 @@ export function buildVerifyUrl(
       "qrMac must be the creation response's qr_mac (8–16 chars of [A-Za-z0-9_-])",
     );
   }
-  if (opts.tenant !== undefined && opts.tenant === "") {
-    throw new ValidPayError("invalid_argument", "tenant must be non-empty when given");
-  }
+  checkVerifyOptions(opts);
   if (
     opts.page !== undefined &&
     (!Number.isInteger(opts.page) || opts.page < 1)
@@ -386,8 +395,9 @@ export function resolveQrRectOnPage(placement: QrPlacement, page: PdfPageSize): 
     throw new ValidPayError("invalid_argument", `placement.units must be one of: ${Object.keys(UNIT_TO_PT).join(", ")}`);
   }
   const rect = resolveQrRect(placement, page.width, page.height);
-  // (Asked so that a place that is no number is refused as well.)
+  // (Asked so that a place that is no number is refused as well, and one on a page without an end.)
   const onThePage =
+    Number.isFinite(page.width + page.height) &&
     rect.x >= -LAST_DIGIT_PT &&
     rect.y >= -LAST_DIGIT_PT &&
     rect.x + rect.size <= page.width + LAST_DIGIT_PT &&
@@ -435,15 +445,26 @@ export interface PdfPageSize {
  * `pdf-lib` (same lazy load as {@link embedQr}); the input is not mutated.
  */
 export async function readPdfPageSizes(pdf: Uint8Array): Promise<PdfPageSize[]> {
+  return pageSizesToStamp(pdf, "none");
+}
+
+/**
+ * {@link readPdfPageSizes} for a document of which this page, or every page, is to be stamped: it throws as well when
+ * pdf-lib cannot draw there at all, for it asks a page for more when it first draws on it. What is drawn on here is a
+ * copy that nobody keeps, so `sealDocument` learns of such a page before it reserves an identity.
+ */
+export async function pageSizesToStamp(pdf: Uint8Array, toStamp: number | "all" | "none"): Promise<PdfPageSize[]> {
   if (!(pdf instanceof Uint8Array) || pdf.length === 0) {
     throw new ValidPayError("invalid_argument", "pdf must be non-empty Uint8Array/Buffer bytes");
   }
   const pdfLib = await loadPdfLib();
-  const doc = await pdfLib.PDFDocument.load(pdf);
-  return doc.getPages().map((p) => {
+  const pages = (await pdfLib.PDFDocument.load(pdf)).getPages();
+  const sizes = pages.map((p) => {
     const { width, height } = pageAsSeen(pdfLib, p);
     return { width, height };
   });
+  for (const p of toStamp === "all" ? pages : pages.filter((_, i) => i + 1 === toStamp)) p.pushOperators();
+  return sizes;
 }
 
 // ── internals ───────────────────────────────────────────────────────────────
@@ -628,6 +649,7 @@ interface PdfLibPage extends PageWithBoxes {
     color: unknown;
   }) => void;
   drawCircle: (o: { x: number; y: number; size: number; color: unknown }) => void;
+  pushOperators: () => void;
 }
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
@@ -647,6 +669,12 @@ interface QrcodeModule {
   create: (text: string, opts?: unknown) => {
     modules: { size: number; data: ArrayLike<number> };
   };
+}
+
+/** The optional packages that draw a QR: `sealDocument` looks for them before it reserves an identity. */
+export async function loadStampPeers(): Promise<void> {
+  await loadPdfLib();
+  await loadQrcode();
 }
 
 async function loadPdfLib(): Promise<PdfLibModule> {

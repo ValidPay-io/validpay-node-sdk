@@ -60,8 +60,10 @@ import {
 } from "./crypto.js";
 import {
   buildVerifyUrl,
+  checkVerifyOptions,
+  loadStampPeers,
+  pageSizesToStamp,
   stampQr,
-  readPdfPageSizes,
   resolveQrRect,
   resolveQrRectOnPage,
   type QrAnchor,
@@ -563,9 +565,11 @@ export async function sealDocumentWithHttp(
     validUntilIso = new Date(t).toISOString();
   }
 
-  if (params.tenant === "") {
-    throw new ValidPayError("invalid_argument", "tenant must be non-empty when given");
-  }
+  checkVerifyOptions({
+    tenant: params.tenant ?? DEFAULT_TENANT,
+    baseUrl: params.verifyBaseUrl ?? DEFAULT_VERIFY_BASE_URL,
+  });
+  await loadStampPeers();
   const rawBytes = await loadFileBytes(params.file);
 
   // Route by the input's TRUE type (magic bytes, not the filename):
@@ -600,11 +604,17 @@ export async function sealDocumentWithHttp(
   const tenant = params.tenant ?? DEFAULT_TENANT;
   const verifyBase = (params.verifyBaseUrl ?? DEFAULT_VERIFY_BASE_URL).replace(/\/+$/, "");
 
-  // Page geometry up-front — also proves the PDF parses and the target page
-  // exists BEFORE a reservation is spent.
+  // Canonical placement page: 1 when stamping every page (the wizard's rule),
+  // else the requested page.
+  const canonicalPage = allPages
+    ? 1
+    : ((autoPlacement !== null ? autoPlacement.page : manualPlacement?.page) ?? 1);
+
+  // Page geometry up-front — also proves that the PDF parses, and that the
+  // target page exists and can be drawn on, BEFORE a reservation is spent.
   let pageSizes: Array<{ width: number; height: number }>;
   try {
-    pageSizes = await readPdfPageSizes(bytes);
+    pageSizes = await pageSizesToStamp(bytes, allPages ? "all" : canonicalPage);
   } catch (cause) {
     if (cause instanceof ValidPayError && cause.code === "missing_dependency") throw cause;
     throw new ValidPayError(
@@ -614,15 +624,12 @@ export async function sealDocumentWithHttp(
       { cause },
     );
   }
-  // Canonical placement page: 1 when stamping every page (the wizard's rule),
-  // else the requested page.
-  const canonicalPage = allPages
-    ? 1
-    : ((autoPlacement !== null ? autoPlacement.page : manualPlacement?.page) ?? 1);
-  if (!pageSizes[canonicalPage - 1]) {
+  // (From plain JavaScript a page can come as text, "2": the API's record of the QR takes a number alone.)
+  if (!Number.isInteger(canonicalPage) || !pageSizes[canonicalPage - 1]) {
+    const asked = typeof canonicalPage === "string" ? `"${String(canonicalPage)}"` : canonicalPage;
     throw new ValidPayError(
       "invalid_argument",
-      `placement.page ${canonicalPage} is out of range (document has ${pageSizes.length} page(s))`,
+      `placement.page ${asked} is out of range (document has ${pageSizes.length} page(s))`,
     );
   }
 
@@ -706,7 +713,11 @@ export async function sealDocumentWithHttp(
   };
   for (const page of targetPages) {
     const placement = placementFor.get(page) ?? onEmptyPage(pageGeoms!.find((g) => g.page === page)!);
-    resolveQrRectOnPage(placement, pageSizes[page - 1]!);
+    const { size } = resolveQrRectOnPage(placement, pageSizes[page - 1]!);
+    // The API's record of the QR has its width in whole points, 1 to 2000.
+    if (size < 1 || size > 2000) {
+      throw new ValidPayError("invalid_argument", "placement.width must be between 1 and 2000 pt");
+    }
   }
 
   // ── 1. Reserve the identity ─────────────────────────────────────────────
