@@ -46,11 +46,11 @@ async function page(says = RGB, turn = 0, inAForm = false): Promise<Uint8Array> 
 /** What stands in the way on page 1, read from these very bytes. */
 async function inTheWay(pdf: Uint8Array) {
   const pdfjs = await loadPdfjs();
-  const task = pdfjs.getDocument({ data: new Uint8Array(pdf), verbosity: 0 });
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf) }).promise;
   try {
-    return await extractPageObstacles(pdfjs, await (await task.promise).getPage(1));
+    return await extractPageObstacles(pdfjs, await doc.getPage(1));
   } finally {
-    await task.destroy();
+    await doc.destroy();
   }
 }
 
