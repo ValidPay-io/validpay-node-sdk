@@ -350,10 +350,13 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     const [own, all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
     expect(own.map((piece, n) => same(piece, all[n + 1]!))).toEqual([true, false, true]);
     expect(stepsOf(all[2]!)).toBe("1 w   0 0 10 10 re f");
-    // Also beside a piece in letters: that one is only read.
-    const letters = await packed(`${Buffer.from("1 0 0 1 50 50 cm\n").toString("hex")}>`, { Filter: "ASCIIHexDecode" });
-    const mixed = await piecesOf(await stamped(await drawnPdf(letters, "1 w Q 0 0 10 10 re f\n")));
-    expect([same(mixed[1]!, letters), stepsOf(mixed[2]!)]).toEqual([true, "1 w   0 0 10 10 re f"]);
+    // None is, beside a piece in letters: what the restore closes could stand there, and whether that came out exactly is not known.
+    const move = Buffer.from("1 0 0 1 50 50 cm\n");
+    for (const [letters, Filter] of [[`${move.toString("hex")}>`, "ASCIIHexDecode"], [ascii85(move), "ASCII85Decode"]] as const) {
+      const mixed = await drawnPdf(await packed(letters, { Filter }), "1 w Q 0 0 10 10 re f\n");
+      const [theirs, after] = [await piecesOf(mixed), await piecesOf(await stamped(mixed))];
+      expect(theirs.map((piece, n) => same(piece, after[n + 1]!)), Filter).toEqual([true, true]);
+    }
   });
 
   it("a piece that two pages share is written anew for the page that has nothing to restore there, and for that page alone", async () => {

@@ -85,6 +85,8 @@
     {"name":"a text object and a marked part never closed: known, and left","pieces":["BT /Span BMC (a) Tj"],"stray":[[]],"closings":""},
     {"name":"one whose dots are written as letters","pieces":["q BI /W 2 /H 2 /BPC 8 /CS /G /F /A85 ID zEI q z~>\nEI Q "],"stray":[[]],"closings":""},
     {"name":"the same by its long name","pieces":["q BI /W 2 /H 2 /BPC 8 /CS /G /F /ASCII85Decode ID zEI q z~>\nEI Q "],"stray":[[]],"closings":""},
+    {"name":"a byte 80 in a name: a viewer that takes it for a space sees a save behind it","pieces":["/A\u0080q 1 w Q "],"stray":[[]],"closings":""},
+    {"name":"the same with a byte FF","pieces":["/A\u00ffq 1 w Q "],"stray":[[]],"closings":""},
     {"name":"in pieces: none at all","pieces":[],"stray":[],"closings":""},
     {"name":"in pieces: a restore too many in the second, none in the first","pieces":["q Q\n","1 w Q Q"],"stray":[[],[4,6]],"closings":""},
     {"name":"in pieces: one at the very start of a piece","pieces":["1 w\n","Q"],"stray":[[],[0]],"closings":""},
