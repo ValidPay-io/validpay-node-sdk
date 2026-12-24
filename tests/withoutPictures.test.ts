@@ -79,6 +79,13 @@ describe("the placement does not have the pictures unpacked", () => {
     expect(h.read).toEqual([small.length]);
   });
 
+  it("a file that has none is read as it is", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]);
+    const pdf = await doc.save();
+    expect(await withoutPictures(pdf)).toBe(pdf);
+  });
+
   it("a file that pdf-lib does not open is read as it is", async () => {
     const pdf = await page();
     const boxes = await inTheWay(pdf);
