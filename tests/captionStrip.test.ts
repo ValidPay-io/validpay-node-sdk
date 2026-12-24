@@ -1,6 +1,5 @@
 /**
- * Command's row "caption strip clear" (Dec 22, after VP-149 Builder 3's read),
- * carried into the kit: where the KIT chooses the QR's spot ("auto" smart
+ * The strip that the QR's line needs is clear: where the KIT chooses the QR's spot ("auto" smart
  * place, or the default corner when no placement is given), the line
  * "verify.keyhalve.com" keeps off the page's ink: under the QR unless the
  * strip it needs there has ink (9.24 pt under a one-inch QR), then above it.

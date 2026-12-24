@@ -269,7 +269,7 @@ describe("fetchRailPiece — anti-fake QR MAC (?m=)", () => {
   });
 });
 
-describe("rail_binding (ValidPay Command, 12-07): sig_v 2 is required exactly when the API says so", () => {
+describe("rail_binding: sig_v 2 is required exactly when the API says so", () => {
   const v1Body = (k: KeyObject) => ({ holder: "keyhalve", piece: PIECE, sig: sig(k, INTENT, PIECE), alg: "ed25519" });
   const v2Body = (k: KeyObject) => ({
     ...v1Body(k),

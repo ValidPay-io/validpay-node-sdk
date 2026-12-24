@@ -3,7 +3,7 @@
  *
  * qrcode is NOT mocked here: sealDocument stamps a real branded/plain QR as PDF
  * vector art, and each case rasterizes the sealed page with pdf.js and decodes
- * it with jsQR back to the EXACT verify URL — the decode-proof Mike asked for:
+ * it with jsQR back to the EXACT verify URL — proof by decoding:
  *
  *   • roomy page  → grows to a branded QR (KeyHalve mark) that STILL scans;
  *   • cramped page → shrinks to the largest PLAIN QR that fits, still scans;
@@ -19,7 +19,7 @@ import { PDFDocument } from "pdf-lib";
 import { ValidPayClient } from "../src/client.js";
 
 /**
- * Deterministic key bytes (Command, 2026-12-06): the key rides in the QR, so
+ * Deterministic key bytes (2026-12-06): the key rides in the QR, so
  * random bytes changed the QR's modules on every run, and the CRAMPED case
  * (a ~60pt plain QR decoded by jsQR) failed about 1 run in 12 (measured: 1 of
  * 12 locally; once on GitHub at 3a697fd). randomBytes is a seeded sequence,

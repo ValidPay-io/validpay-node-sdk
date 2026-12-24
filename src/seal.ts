@@ -665,8 +665,8 @@ export async function sealDocumentWithHttp(
   const placementFor = new Map<number, QrPlacement>();
   // Where each page's line goes when the KIT chose the QR's spot ("auto", or
   // the default corner): above the QR when the page's ink fills the strip the
-  // line needs under it (smartPlace.ts; Command's row "caption strip clear",
-  // Dec 22). A caller's own placement keeps the caption rule as before.
+  // line needs under it (smartPlace.ts). A caller's own placement keeps the
+  // caption rule as before.
   const captionSideFor = new Map<number, "under" | "over">();
   // Grow-to-fit knobs hoisted so the deferred (post-reserve) sizing can see them.
   const growMode = autoPlacement !== null && autoPlacement.qrWidthPt === undefined;
