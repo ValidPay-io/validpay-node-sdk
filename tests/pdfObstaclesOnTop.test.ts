@@ -39,7 +39,7 @@ class Paper {
   /** A stream the page can call by this name. */
   add(name: string, dict: Record<string, unknown>, bytes: string): this {
     const own = { ...(dict.Subtype === 'Form' ? { BBox: [-2000, -2000, 2000, 2000], Resources: { XObject: { ...this.named } } } : {}), ...dict };
-    this.named[name] = this.doc.context.register(PDFRawStream.of(this.doc.context.obj({ ...own, Length: bytes.length } as never), Uint8Array.from(bytes, (c) => c.charCodeAt(0))));
+    this.named[name] = this.doc.context.register(PDFRawStream.of(this.doc.context.obj({ ...own, Length: bytes.length } as Record<string, never>), Uint8Array.from(bytes, (c) => c.charCodeAt(0))));
     return this;
   }
 
@@ -80,7 +80,7 @@ class Paper {
   }
 }
 
-const opened = async (paper: Paper) => (await pdfjs.getDocument({ data: (await paper.bytes()).slice(), isEvalSupported: false, verbosity: 0 }).promise).getPage(1);
+const opened = async (paper: Paper) => (await pdfjs.getDocument({ data: (await paper.bytes()).slice(), verbosity: 0 }).promise).getPage(1);
 
 /** What counts on this page, in whole points from the upper left corner as shown; and pdf.js's steps, by name. */
 async function counted(paper: Paper) {
