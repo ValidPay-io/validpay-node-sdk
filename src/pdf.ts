@@ -350,7 +350,7 @@ export async function stampQr(
   });
   const q = opts.qr ?? {};
 
-  const doc = await pdfLib.PDFDocument.load(pdf);
+  const doc = await pdfLib.PDFDocument.load(pdf, SELDOM);
   const pages = doc.getPages();
   const pageIndex = (opts.placement.page ?? 1) - 1;
   if (!pages[pageIndex]) {
@@ -379,7 +379,7 @@ export async function stampQr(
   giveItsOwnList(pdfLib, page);
   closeWhatIsLeftOpen(pdfLib, page, toRead);
   drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
-  return doc.save();
+  return doc.save(SELDOM);
 }
 
 /** A millionth of a point, for a sum's last digit: 26 mm flush with the top of an A4 page came out 1e-13 pt over it. */
@@ -458,7 +458,7 @@ export async function pageSizesToStamp(pdf: Uint8Array, toStamp: number | "all" 
     throw new ValidPayError("invalid_argument", "pdf must be non-empty Uint8Array/Buffer bytes");
   }
   const pdfLib = await loadPdfLib();
-  const pages = (await pdfLib.PDFDocument.load(pdf)).getPages();
+  const pages = (await pdfLib.PDFDocument.load(pdf, SELDOM)).getPages();
   const sizes = pages.map((p) => {
     const { width, height } = pageAsSeen(pdfLib, p);
     return { width, height };
@@ -656,9 +656,9 @@ type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
 interface PdfLibModule extends PageLib, LibOfSteps {
   PDFDocument: {
-    load: (bytes: Uint8Array) => Promise<{
+    load: (bytes: Uint8Array, o: { parseSpeed: number }) => Promise<{
       getPages: () => PdfLibPage[];
-      save: () => Promise<Uint8Array>;
+      save: (o: { objectsPerTick: number }) => Promise<Uint8Array>;
     }>;
   };
   rgb: PdfLibRgb;
@@ -670,6 +670,10 @@ interface QrcodeModule {
     modules: { size: number; data: ArrayLike<number> };
   };
 }
+
+/** pdf-lib pauses after every 100 objects that it reads and every 50 that it writes, 1 to 15 ms each time. A long
+ *  PDF has 100,000 of them, and is read and written for each page that gets a QR: this many are enough. */
+export const SELDOM = { parseSpeed: 1500, objectsPerTick: 1500 };
 
 /** The optional packages that draw a QR: `sealDocument` looks for them before it reserves an identity. */
 export async function loadStampPeers(): Promise<void> {

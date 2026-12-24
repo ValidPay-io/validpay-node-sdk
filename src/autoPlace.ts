@@ -27,7 +27,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
-import { checkAnchor } from "./pdf.js";
+import { checkAnchor, SELDOM } from "./pdf.js";
 import { ValidPayError } from "./types.js";
 
 /** Tuning knobs for auto placement — the shared contract's options. */
@@ -114,8 +114,10 @@ interface PdfJsEntryLike extends PdfJsModuleLike {
 
 /** The same PDF with nothing in its pictures: each is one dot, drawn where it was. */
 export async function withoutPictures(pdf: Uint8Array): Promise<Uint8Array> {
+  // (What a stream says of itself is never packed.)
+  if (!Buffer.from(pdf.buffer, pdf.byteOffset, pdf.byteLength).includes("/Image")) return pdf;
   const { PDFDocument, PDFName, PDFNumber, PDFRawStream } = await import("pdf-lib");
-  const doc = await PDFDocument.load(pdf, { updateMetadata: false });
+  const doc = await PDFDocument.load(pdf, { ...SELDOM, updateMetadata: false });
   const says = { Type: "XObject", Subtype: "Image", Width: 1, Height: 1, ColorSpace: "DeviceGray", BitsPerComponent: 8 };
   const dot = PDFRawStream.of(doc.context.obj(says), Uint8Array.of(0));
   for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
@@ -124,7 +126,7 @@ export async function withoutPictures(pdf: Uint8Array): Promise<Uint8Array> {
     // One that does not say its size is not drawn: it stays as it is.
     if (sides.every((side) => side instanceof PDFNumber && side.asNumber())) doc.context.assign(ref, dot);
   }
-  return doc.save({ useObjectStreams: false });
+  return doc.save({ ...SELDOM, useObjectStreams: false });
 }
 
 export async function loadPdfjs(): Promise<PdfJsEntryLike> {
