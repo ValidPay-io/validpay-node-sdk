@@ -39,7 +39,7 @@ class Paper {
   /** A stream the page can call by this name. */
   add(name: string, dict: Record<string, unknown>, bytes: string): this {
     const own = { ...(dict.Subtype === 'Form' ? { BBox: [-2000, -2000, 2000, 2000], Resources: { XObject: { ...this.named } } } : {}), ...dict };
-    this.named[name] = this.doc.context.register(PDFRawStream.of(this.doc.context.obj({ ...own, Length: bytes.length } as Record<string, never>), Uint8Array.from(bytes, (c) => c.charCodeAt(0))));
+    this.named[name] = this.doc.context.register(PDFRawStream.of(this.doc.context.obj({ ...own, Length: bytes.length } as unknown as Record<string, never>), Uint8Array.from(bytes, (c) => c.charCodeAt(0))));
     return this;
   }
 
