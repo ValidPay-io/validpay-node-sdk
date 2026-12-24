@@ -112,7 +112,22 @@ interface PdfJsEntryLike extends PdfJsModuleLike {
   }): { promise: Promise<PdfJsDocumentLike> };
 }
 
-async function loadPdfjs(): Promise<PdfJsEntryLike> {
+/** The same PDF with nothing in its pictures: each is one dot, drawn where it was. */
+export async function withoutPictures(pdf: Uint8Array): Promise<Uint8Array> {
+  const { PDFDocument, PDFName, PDFNumber, PDFRawStream } = await import("pdf-lib");
+  const doc = await PDFDocument.load(pdf, { updateMetadata: false });
+  const says = { Type: "XObject", Subtype: "Image", Width: 1, Height: 1, ColorSpace: "DeviceGray", BitsPerComponent: 8 };
+  const dot = PDFRawStream.of(doc.context.obj(says), Uint8Array.of(0));
+  for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFRawStream) || object.dict.lookup(PDFName.of("Subtype")) !== PDFName.of("Image")) continue;
+    const sides = ["Width", "Height"].map((side) => object.dict.lookup(PDFName.of(side)));
+    // One that does not say its size is not drawn: it stays as it is.
+    if (sides.every((side) => side instanceof PDFNumber && side.asNumber())) doc.context.assign(ref, dot);
+  }
+  return doc.save({ useObjectStreams: false });
+}
+
+export async function loadPdfjs(): Promise<PdfJsEntryLike> {
   // Legacy build first: it is the plain-Node-compatible entry. The standard
   // build is the fallback for bundled/browser environments.
   try {
@@ -165,9 +180,11 @@ export async function extractAutoObstacles(
   const pdfjs = await loadPdfjs();
   let doc: PdfJsDocumentLike;
   try {
-    // pdf.js may transfer the buffer to its worker — hand it a copy.
+    // What is asked of pdf.js is where things stand, not what a picture shows; and it would unpack every
+    // picture whole (a page scanned in colour: half a second, 40 MB). Without pdf-lib, or where it cannot
+    // read the file, the whole PDF. pdf.js may transfer the buffer to its worker — hand it a copy.
     doc = await pdfjs.getDocument({
-      data: new Uint8Array(pdf),
+      data: new Uint8Array(await withoutPictures(pdf).catch(() => pdf)),
       useSystemFonts: true,
       isEvalSupported: false,
       disableFontFace: true,
