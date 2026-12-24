@@ -276,6 +276,7 @@ interface RawReserveResponse {
   qr_mac?: string;
   verification_url?: string;
   expires_at?: string;
+  on_behalf_of?: OnBehalfOf;
 }
 
 interface RawCommitResponse {
@@ -403,6 +404,31 @@ async function commitWithRetry(
 }
 
 /**
+ * Reserve the identity of a seal. One on behalf of a business names the business here already, and goes on only when
+ * the API names it in its answer. An API that does not know the words passes over them, here and at the commit: the
+ * document would be sealed as the platform's own, and nobody would be told.
+ */
+async function reserveIdentity(
+  http: SealHttp,
+  { onBehalfOf }: SealDocumentParams,
+): Promise<RawReserveResponse & { intent_id: string; qr_mac: string }> {
+  const reserve = await http.request<RawReserveResponse>("POST", "/v1/intent/reserve", {
+    body: onBehalfOf ? { on_behalf_of: onBehalfOf } : {},
+    auth: true,
+  });
+  if (!reserve?.intent_id || !reserve.qr_mac) {
+    throw new ValidPayError("invalid_response", "Reserve response missing intent_id/qr_mac", { details: reserve });
+  }
+  if (onBehalfOf && !reserve.on_behalf_of) {
+    throw new ValidPayError(
+      "on_behalf_of_not_supported",
+      "This API cannot seal a document on behalf of a business (onBehalfOf). Nothing was sealed.",
+    );
+  }
+  return { ...reserve, intent_id: reserve.intent_id, qr_mac: reserve.qr_mac };
+}
+
+/**
  * SIDECAR seal for a NON-stampable original (Office docs, arbitrary binaries).
  * The ORIGINAL bytes are encrypted + committed unchanged; a SEPARATE
  * certificate PDF carries the branded verify QR + a human-readable summary.
@@ -423,15 +449,7 @@ async function sealSidecarWithHttp(
   const contentType = sidecarContentType(fileName);
 
   // ── 1. Reserve ──────────────────────────────────────────────────────────
-  const reserve = await http.request<RawReserveResponse>("POST", "/v1/intent/reserve", {
-    body: {},
-    auth: true,
-  });
-  if (!reserve?.intent_id || !reserve.qr_mac) {
-    throw new ValidPayError("invalid_response", "Reserve response missing intent_id/qr_mac", {
-      details: reserve,
-    });
-  }
+  const reserve = await reserveIdentity(http, params);
   const intentId = reserve.intent_id;
   const qrMac = reserve.qr_mac;
 
@@ -510,7 +528,7 @@ async function sealSidecarWithHttp(
     body["metadata"] = metadata;
     if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
     // R1: platform vouching, as createIntent / createFileIntent send it.
-    if (params.onBehalfOf !== undefined) body["on_behalf_of"] = params.onBehalfOf;
+    if (params.onBehalfOf) body["on_behalf_of"] = params.onBehalfOf;
 
     const data = await commitWithRetry(http, body, intentId, reserve.verification_url);
 
@@ -721,17 +739,7 @@ export async function sealDocumentWithHttp(
   }
 
   // ── 1. Reserve the identity ─────────────────────────────────────────────
-  const reserve = await http.request<RawReserveResponse>("POST", "/v1/intent/reserve", {
-    body: {},
-    auth: true,
-  });
-  if (!reserve?.intent_id || !reserve.qr_mac) {
-    throw new ValidPayError(
-      "invalid_response",
-      "Reserve response missing intent_id/qr_mac",
-      { details: reserve },
-    );
-  }
+  const reserve = await reserveIdentity(http, params);
   const intentId = reserve.intent_id;
   const qrMac = reserve.qr_mac;
 
@@ -867,7 +875,7 @@ export async function sealDocumentWithHttp(
     if (Object.keys(metadata).length > 0) body["metadata"] = metadata;
     if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
     // R1: platform vouching, as createIntent / createFileIntent send it.
-    if (params.onBehalfOf !== undefined) body["on_behalf_of"] = params.onBehalfOf;
+    if (params.onBehalfOf) body["on_behalf_of"] = params.onBehalfOf;
 
     // ── 8. Commit — one automatic retry on network-shaped failures only ──
     const data = await commitWithRetry(http, body, intentId, reserve.verification_url);
