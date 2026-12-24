@@ -79,6 +79,17 @@ describe("the placement does not have the pictures unpacked", () => {
     expect(h.read).toEqual([small.length]);
   });
 
+  it("with few pauses, however many objects the file has", async () => {
+    const doc = await PDFDocument.load(await page());
+    for (let i = 0; i < 3_000; i++) doc.context.register(doc.context.obj({ K: i }));
+    const pdf = await doc.save({ useObjectStreams: false });
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await withoutPictures(pdf);
+    // (At pdf-lib's own pace: 30 to read it, 60 to write it.)
+    expect(timers.mock.calls.length).toBeLessThan(10);
+    timers.mockRestore();
+  });
+
   it("a file that has none is read as it is", async () => {
     const doc = await PDFDocument.create();
     doc.addPage([612, 792]);

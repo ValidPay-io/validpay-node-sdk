@@ -246,6 +246,17 @@ describe("sealDocument — one-call reserve→stamp→encrypt→commit", () => {
     expect(all.sealedPdf.length).toBeGreaterThan(one.sealedPdf.length);
   });
 
+  it("allPages reads and writes the document once for all its pages", async () => {
+    const file = await blankPdf(5);
+    const load = vi.spyOn(PDFDocument, "load");
+    const save = vi.spyOn(PDFDocument.prototype, "save");
+    await mockApi().client.sealDocument({ file, documentType: "contract", allPages: true });
+    // (It is read once more before that, to measure its pages.)
+    expect([load.mock.calls.length, save.mock.calls.length]).toEqual([2, 1]);
+    load.mockRestore();
+    save.mockRestore();
+  });
+
   it("reads the file from a path and derives <base>-sealed.pdf as the recorded name", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vp-sdk-seal-"));
     const path = join(dir, "rent-invoice.pdf");
