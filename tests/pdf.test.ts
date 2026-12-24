@@ -7,6 +7,12 @@ import { ValidPayError } from "../src/types.js";
 const W = 612;
 const H = 792;
 
+async function blankPdf(pages = 1): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < pages; i++) doc.addPage([W, H]);
+  return doc.save();
+}
+
 describe("buildVerifyUrl", () => {
   it("builds the canonical /verify URL with the key in the fragment", () => {
     expect(buildVerifyUrl("abc123", "deadbeef")).toBe(
@@ -92,12 +98,6 @@ describe("resolveQrRect", () => {
 });
 
 describe("embedQr", () => {
-  async function blankPdf(pages = 1): Promise<Uint8Array> {
-    const doc = await PDFDocument.create();
-    for (let i = 0; i < pages; i++) doc.addPage([W, H]);
-    return doc.save();
-  }
-
   it("stamps a QR and returns a larger, still-valid PDF with the same page count", async () => {
     const original = await blankPdf(1);
     const out = await embedQr(original, {
