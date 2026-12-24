@@ -12,8 +12,10 @@ import { ValidPayError } from "../src/types.js";
  *
  * The gateway in front of api.validpay.com sends a small commit to a second
  * server by itself when the first one does not answer in time, so "already
- * committed" can be the first answer that the kit hears. For a large one it says
- * `upstream_unavailable`.
+ * committed" can be the first answer that the kit hears. The second server looks at
+ * the key before it looks at the commit, so its first word can also be about the
+ * key alone, while the first server registers the document. For a large commit the
+ * gateway says `upstream_unavailable`.
  */
 
 const ID = "vp_sealabc12345";
@@ -39,6 +41,20 @@ const UNDER_WAY = says(
 /** What a gateway says in the API's place. */
 const page = (status: number): Answer => ({ status, body: "<html><body>Bad gateway</body></html>" });
 const NO_SERVER = says(503, "upstream_unavailable");
+/** Words about the key alone. */
+const TOO_MANY: Answer = {
+  status: 429,
+  body: {
+    error: "rate_limited",
+    message: "API key has exceeded 600 requests in the past minute. Try again in 37s.",
+    retry_after_seconds: 37,
+  },
+};
+const KEY_ENDED = says(
+  401,
+  "api_key_expired",
+  "This API key has ended. Create a new key with only the permissions it needs in the developer console.",
+);
 
 /** An answer that is there at once: the seconds counted below are the kit's own. */
 const answer = (status: number, body: unknown) =>
@@ -171,6 +187,8 @@ describe("a commit whose end nobody has told", () => {
     ["an answer that names another document (201)", { status: 201, body: { retrieval_id: "vp_another12345", status: "active" } }],
     ["an error of the API that says nothing of how it ended", says(500, "internal_error")],
     ["the API is still at work on it", UNDER_WAY],
+    ["too many requests with this key", TOO_MANY],
+    ["the key that reserved the number a moment ago has ended", KEY_ENDED],
   ] as [string, Answer][])("%s: the same commit goes out again, and is taken", async (_, one) => {
     const { sealed, sent, bodies, reserves } = await seal([one, SEALED]);
     expect(sealed?.intentId).toBe(ID);
@@ -214,24 +232,29 @@ describe("a commit whose end nobody has told", () => {
   });
 
   it.each([
-    ["never an answer", "lost", `Request to ${COMMIT} failed.`],
-    ["the gateway has heard nothing each time", NO_SERVER, "503 upstream_unavailable."],
-    ["a gateway's page each time", page(502), "502."],
-    ["a page with a 200 each time", page(200), "missing retrieval_id."],
-    ["always at work on it", UNDER_WAY, ""],
+    ["never an answer", "lost", "network_error"],
+    ["the gateway has heard nothing each time", NO_SERVER, "upstream_unavailable"],
+    ["a gateway's page each time", page(502), "http_error"],
+    ["a page with a 200 each time", page(200), "invalid_response"],
+    ["always at work on it", UNDER_WAY, "commit_in_progress"],
+    ["too many requests each time", TOO_MANY, "rate_limited"],
+    ["the key has ended", KEY_ENDED, "api_key_expired"],
   ] as [string, Answer, string][])(
     "%s: after the two minutes that the API holds it the call ends, with an error of its own that names the identity",
-    async (_, one, said) => {
+    async (_, one, last) => {
       const { err, sent, ended, reserves } = await seal([one]);
       expect(err).toBeInstanceOf(ValidPayError);
       expect(err!.code).toBe("seal_not_confirmed");
-      expect(err!.message).toContain(`${said} Wait a moment, then check your documents (${ID}).`);
-      expect(err!.message.split("Wait a moment")).toHaveLength(2);
-      // Nothing in it asks for a second seal: not the words, not the status by which programs repeat a call.
-      expect(err!.message).not.toMatch(/retry|still held/i);
+      // Nothing in it asks for a second seal: not the words, and not the status or the seconds by which programs
+      // repeat a call. What was answered last stands in its cause, and only there.
+      expect(err!.message).toBe(
+        `ValidPay did not confirm the seal, so this document may be registered already, as ${ID}. ` +
+          "Wait ten minutes, then check your documents before you seal it again.",
+      );
       expect(err!.status).toBeUndefined();
-      expect(err!.details).toMatchObject({ reservation_id: ID, qr_mac: QR_MAC, may_be_registered: true });
-      expect(err!.details).not.toHaveProperty("reservation_still_held");
+      expect(err!.retryAfter).toBeUndefined();
+      expect(err!.details).toEqual({ reservation_id: ID, qr_mac: QR_MAC, may_be_registered: true });
+      expect((err!.cause as ValidPayError).cause).toMatchObject({ code: last });
       expect(sent).toEqual([0, 2, 6, 14, 30, 62, 126]);
       expect(ended).toBe(126);
       expect(reserves).toBe(1);
@@ -243,7 +266,6 @@ describe("a commit whose end nobody has told", () => {
     [409, "reservation_expired", false],
     [409, "reservation_conflict", false],
     [409, "deposit_mismatch", false],
-    [502, "rail_unavailable", true],
     [402, "document_limit_reached", true],
     [402, "payment_overdue", true],
   ])("the answer is lost, and the next one is %i %s: nothing is registered, and the call says so", async (status, code, held) => {
@@ -259,6 +281,7 @@ describe("a commit whose end nobody has told", () => {
     [401, "invalid_api_key"],
     [403, "insufficient_scope"],
     [429, "rate_limited"],
+    [502, "rail_unavailable"],
     [503, "uploads_unavailable"],
   ])("the answer is lost, and the next one is %i %s: that says nothing of the first commit, so it is asked again", async (status, code) => {
     const { sealed, sent } = await seal(["lost", says(status, code), REGISTERED]);
@@ -270,12 +293,10 @@ describe("a commit whose end nobody has told", () => {
 describe("a commit that is refused at once", () => {
   it.each([
     [400, "invalid_body"],
-    [401, "invalid_api_key"],
     [402, "document_limit_reached"],
     [403, "verified_account_required"],
     [404, "reservation_not_found"],
     [409, "deposit_mismatch"],
-    [429, "rate_limited"],
     [502, "rail_unavailable"],
     [503, "uploads_unavailable"],
     [503, "rail_not_configured"],

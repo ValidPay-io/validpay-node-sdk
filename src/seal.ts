@@ -380,13 +380,19 @@ const ASK_AGAIN_FOR_MS = 180_000;
 const NOT_BEGUN = new Set(["rail_unavailable", "uploads_unavailable", "rail_not_configured"]);
 
 /** Nobody has said with this how the commit ended: it may be on its way, or done. (A gateway in front of the API
- *  waits some time for its answer, and then speaks in its place while the API works on.) */
+ *  waits some time for its answer. Then it speaks in its place, or asks a second server, while the API works on.
+ *  Such a server looks at the key first. The identity was reserved with that very key a moment ago, so a 401 or a
+ *  429 is about the moment and not about the commit.) */
 const leavesOpen = ({ code, status = 0 }: ValidPayError): boolean =>
-  code === "network_error" || code === "commit_in_progress" || (status >= 500 && !NOT_BEGUN.has(code));
+  code === "network_error" ||
+  code === "commit_in_progress" ||
+  status === 401 ||
+  status === 429 ||
+  (status >= 500 && !NOT_BEGUN.has(code));
 
 /** The API has looked at this very reservation, and nothing is registered under it. */
 const isRefused = ({ code, status }: ValidPayError): boolean =>
-  NON_RETRIABLE_COMMIT_ERRORS.has(code) || code === "rail_unavailable" || status === 402;
+  NON_RETRIABLE_COMMIT_ERRORS.has(code) || status === 402;
 
 /**
  * POST the commit, and the same one again while nobody has said how it ended,
@@ -429,12 +435,13 @@ async function commitUntilKnown(
     // (Not the time of day: somebody may set that meanwhile.)
     openSince ??= performance.now();
     if (performance.now() + pause - openSince > ASK_AGAIN_FOR_MS) {
-      const said = open.message.replace(/ Wait a moment, then check your documents\.$/, "");
-      // (Without the last answer's status: a program that repeats a call after a 5xx would register a second document.)
+      // (The last answer is the cause and no more. Its words may ask for a new try, and a program that repeats a call
+      // for its status, or after its seconds, would register a second document.)
       throw new ValidPayError(
         "seal_not_confirmed",
-        `${said.replace(/\.?$/, ".")} Wait a moment, then check your documents (${intentId}).`,
-        { details: open.details, cause: open },
+        `ValidPay did not confirm the seal, so this document may be registered already, as ${intentId}. ` +
+          "Wait ten minutes, then check your documents before you seal it again.",
+        { cause: open },
       );
     }
     await new Promise((resolve) => setTimeout(resolve, pause));
