@@ -558,7 +558,9 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     expect(read("[".repeat(100) + "]".repeat(100))).toEqual({ stray: [[]], closings: "" });
     for (const many of [101, 5_000]) expect(() => read("[".repeat(many) + "]".repeat(many)), `${many} lists in each other`).toThrow();
     expect(read("(".repeat(1_000)).closings).toBe(`\n${"%)\n".repeat(1_000)}`);
-    for (const drawing of ["(".repeat(1_001), `${"q ".repeat(1_000)}(a`]) expect(() => read(drawing), "more left open than any real one").toThrow();
+    for (const drawing of ["(".repeat(1_001), `${"q ".repeat(1_000)}(a`, "/OC /L1 BDC ".repeat(1_001)]) {
+      expect(() => read(drawing), "more left open than any real one").toThrow();
+    }
   });
 });
 
