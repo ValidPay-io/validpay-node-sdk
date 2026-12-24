@@ -21,11 +21,10 @@
  *     `descentPt`, how far its letters hang below the baseline (g, j, p, q,
  *     y): pdf.js's own measure of the run's font, 0.25 of the font-height
  *     when it gives none. Only the strips for a line beside a QR count it, where
- *     one is drawn (captionSideByInk in smartPlace.ts: a line just above a
- *     QR could nick about 2 pt of hanging letters); the QR's own clearance
- *     does not. A run that does not read level on the page as shown
- *     (up the margin, or on a page that is turned) is boxed whole, its
- *     hanging letters with it.
+ *     one is drawn: a line just above a QR could nick about 2 pt of hanging
+ *     letters. The QR's own clearance does not. A run that does not read
+ *     level on the page as shown (up the margin, or on a page that is
+ *     turned) is boxed whole, its hanging letters with it.
  *   - IMAGES: paintImageXObject / paintInlineImageXObject /
  *     paintJpegXObject / paintImageMaskXObject / paintSolidColorImageMask
  *     from getOperatorList — the CTM-transformed unit square's bounding
