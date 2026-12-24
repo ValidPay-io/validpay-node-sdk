@@ -1,6 +1,6 @@
 /**
- * A PDF page as its reader sees it. ValidPay's website and API stamp by the same
- * rule, so a seal lands on the same spot wherever it is made; the pages of
+ * A PDF page as its reader sees it: a seal lands on the spot of the page as shown
+ * that was asked for, and stands upright there. The pages of
  * tests/pages-as-seen.json hold this kit to it.
  *
  * A page can say how it is to be shown: only a part of its sheet (/CropBox, what
@@ -115,6 +115,9 @@ function unitOf(lib: PageLib, page: PageWithBoxes, [left, bottom, right, top]: B
 }
 
 export function pageAsSeen(lib: PageLib, page: PageWithBoxes): PageAsSeen {
+  // The way up from the page, gone once with nothing caught. pdf-lib goes it again when it first draws on the page: one
+  // whose /Parent is no page tree cannot be drawn on, and is refused here.
+  page.node.ascend(() => {});
   const box = shownBox(lib, page);
   const [left, bottom, right, top] = box;
   const turn = turnOf(lib, page);

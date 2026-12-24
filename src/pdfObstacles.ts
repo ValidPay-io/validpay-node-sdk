@@ -1,7 +1,7 @@
 /**
  * smart-place obstacle extraction (SHARED CONTRACT COMPANION).
  *
- * BYTE-IDENTICAL COPIES of this file live in:
+ * ONE FILE FOR ALL: a change of it goes, byte for byte, into each of its copies:
  *   - validpay-node-sdk  src/pdfObstacles.ts
  *   - validpay-mcp       src/pdfObstacles.ts
  *   - validpay-website   src/lib/pdfObstacles.ts
@@ -20,12 +20,10 @@
  *     wizard's click-to-fill layer uses). Each run also tells, as
  *     `descentPt`, how far its letters hang below the baseline (g, j, p, q,
  *     y): pdf.js's own measure of the run's font, 0.25 of the font-height
- *     when it gives none. Only the line's strips beside a QR count it
- *     (smartPlace.ts captionSideByInk: a line placed just above a QR could
- *     nick about 2 pt of hanging letters, Command's read of the caption
- *     strip, Dec 22); the QR's own clearance does not, exactly as before
- *     (the second read of the strip, S-1: the boxes themselves stay as
- *     live has them). A run that does not read level on the page as shown
+ *     when it gives none. Only the strips for a line beside a QR count it, where
+ *     one is drawn (captionSideByInk in smartPlace.ts: a line just above a
+ *     QR could nick about 2 pt of hanging letters); the QR's own clearance
+ *     does not. A run that does not read level on the page as shown
  *     (up the margin, or on a page that is turned) is boxed whole, its
  *     hanging letters with it.
  *   - IMAGES: paintImageXObject / paintInlineImageXObject /
@@ -52,7 +50,7 @@ export interface ObstacleBox {
   width: number;
   height: number;
   /** A text run's letters hang this far below the box (its baseline), pt:
-   *  counted by the line's strips only (smartPlace.ts captionSideByInk). */
+   *  counted by the strips for a line beside a QR only, where one is drawn. */
   descentPt?: number;
 }
 

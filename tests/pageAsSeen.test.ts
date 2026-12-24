@@ -25,6 +25,8 @@ interface Sheet {
   name: string;
   page: string;
   file?: string;
+  /** What its /Parent says, when that is not the file's page tree. */
+  parent?: string;
   plain?: boolean;
   broken?: boolean;
   seen: [number, number];
@@ -46,7 +48,7 @@ function pdfOf(sheets: Sheet[], drawn: string[] = []): Uint8Array {
     ...sheets.flatMap((s, i) => {
       const ink = drawn[i] ?? "";
       return [
-        `<< /Type /Page /Parent 2 0 R ${said(s)} /Resources << >> /Contents ${4 + 2 * i} 0 R >>`,
+        `<< /Type /Page /Parent ${s.parent ?? "2 0 R"} ${said(s)} /Resources << >> /Contents ${4 + 2 * i} 0 R >>`,
         `<< /Length ${ink.length} >>\nstream\n${ink}\nendstream`,
       ];
     }),
@@ -697,7 +699,11 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     const check = Buffer.from(pdfOf([sheet("cropped to a check")]));
     const stamp = Buffer.from(pdfOf([{ name: "a stamp", page: "/MediaBox [0 0 50 40]", seen: [50, 40] }]));
     const mixed = Buffer.from(pdfOf([sheet("a plain Letter page"), sheet("cropped to a check")]));
+    const far = `1${"0".repeat(308)}`;
+    const endless = Buffer.from(pdfOf([{ name: "a page without an end", page: `/MediaBox [-${far} 0 ${far} 792]`, seen: [Infinity, 792] }]));
     for (const [file, more] of [
+      [endless, {}],
+      [endless, { placement: { x: 36, y: 36, width: 72 } }],
       [check, { placement: { x: 300, y: 300, width: 72 } }],
       [mixed, { placement: { x: 300, y: 300, width: 72 }, allPages: true }],
       [stamp, {}],
@@ -717,6 +723,10 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       [{ x: 3, y: 3, width: 3, units: "cm" }, "placement.units must be one of"],
       [{ x: 36, y: 36, width: 72, anchor: "center" }, "placement.anchor must be one of"],
       [{ x: 36, y: 36, width: 72, page: 1.5 }, "placement.page 1.5 is out of range"],
+      [{ x: 36, y: 36, width: 72, page: "1" }, 'placement.page "1" is out of range'],
+      [{ mode: "auto", page: "1" }, 'placement.page "1" is out of range'],
+      [{ x: 36, y: 36, width: 0.3 }, "placement.width must be between 1 and 2000 pt"],
+      [{ x: 0.1, y: 0.1, width: 0.01, units: "in" }, "placement.width must be between 1 and 2000 pt"],
       [{ mode: "auto", preferredAnchor: "center" }, "preferredAnchor must be one of"],
       [{ mode: "auto", qrWidthPt: 72, preferredAnchor: "center" }, "preferredAnchor must be one of"],
       [{ mode: "auto", qrWidthPt: 72, marginPt: -1 }, "marginPt/clearancePt >= 0"],
@@ -732,11 +742,101 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     }
   });
 
-  it("an empty tenant is refused before anything is reserved, for a page and for a file that gets a certificate", async () => {
+  it("a tenant without a name, and an address that no phone opens, are refused before anything is reserved, for a page and for a file that gets a certificate", async () => {
+    const [tenant, address] = ["tenant must be non-empty when given", "the verify page's address must begin with https:// or http://"];
     for (const file of [Buffer.from(pdfOf([sheet("a plain Letter page")])), Buffer.from("no PDF")]) {
-      const { client, asked } = api();
-      await expect(client.sealDocument({ file, documentType: "invoice", tenant: "" })).rejects.toMatchObject({ code: "invalid_argument", message: "tenant must be non-empty when given" });
-      expect(asked).toEqual([]);
+      for (const [more, message] of [
+        [{ tenant: "" }, tenant],
+        [{ tenant: " \t" }, tenant],
+        [{ verifyBaseUrl: "" }, address],
+        [{ verifyBaseUrl: "/" }, address],
+        [{ verifyBaseUrl: "verify.example.com" }, address],
+      ] as const) {
+        const { client, asked } = api();
+        await expect(client.sealDocument({ file, documentType: "invoice", ...more }), JSON.stringify(more)).rejects.toMatchObject({ code: "invalid_argument", message });
+        expect(asked).toEqual([]);
+      }
+    }
+  });
+
+  it("a page that does not hang in the file's page tree is refused before anything is reserved", async () => {
+    const letter = sheet("a plain Letter page");
+    const files: Array<[string, Sheet[]]> = [
+      ["its /Parent is a list", [{ ...letter, parent: "[2 0 R]" }]],
+      ["its /Parent is a drawing", [{ ...letter, parent: "4 0 R" }]],
+      ["its /Parent is the file's catalog", [{ ...letter, parent: "1 0 R" }]],
+      ["the page tree is its own parent", [{ ...letter, file: "/Parent 2 0 R" }]],
+      ["so is the second page of two", [letter, { ...letter, parent: "[2 0 R]" }]],
+    ];
+    const { client, asked } = api();
+    for (const [what, sheets] of files) {
+      const file = Buffer.from(pdfOf(sheets));
+      for (const more of [{}, { placement: "auto" as const }, { allPages: true }]) {
+        await expect(client.sealDocument({ file, documentType: "invoice", ...more }), what).rejects.toMatchObject({
+          name: "ValidPayError",
+          code: "unsupported_file_type",
+          message: "The document could not be parsed as a PDF after normalization (supported: PDF, PNG, JPEG, WebP, TIFF, GIF; for Word/Excel, convert to PDF first).",
+        });
+      }
+      await expect(readPdfPageSizes(file), what).rejects.toThrow();
+    }
+    // Of the fifteen none has reserved an identity. A page in order reserves one, once.
+    expect(asked).toEqual([]);
+    await client.sealDocument({ file: Buffer.from(pdfOf([letter])), documentType: "invoice" });
+    expect(asked).toEqual(["/v1/intent/reserve", "/v1/intent/commit"]);
+  });
+
+  it("a page that cannot be drawn on is refused before anything is reserved; another page of its file is sealed", async () => {
+    const letter = sheet("a plain Letter page");
+    // Its notes are no list, as they have to be: pdf-lib refuses the page when it first draws there.
+    const file = Buffer.from(pdfOf([letter, { ...letter, page: `${letter.page} /Annots << /Type /Annot >>` }]));
+    const { client, asked } = api();
+    for (const more of [{ placement: { page: 2, x: 36, y: 36, width: 72 } }, { placement: { mode: "auto" as const, page: 2 } }, { allPages: true }]) {
+      await expect(client.sealDocument({ file, documentType: "invoice", ...more }), JSON.stringify(more)).rejects.toMatchObject({ code: "unsupported_file_type" });
+    }
+    expect(asked).toEqual([]);
+    const sealed = await client.sealDocument({ file, documentType: "invoice" });
+    const [first, second] = await asShown(sealed.sealedPdf);
+    expectQr(first!, cornerOf("bottom-right", letter.seen, 36, 72), sealed.verifyUrl, "the first page");
+    expect(second!.shapes).toEqual([]);
+  });
+
+  it("the widest and the smallest QR that the API's record of it can hold", async () => {
+    const file = Buffer.from(pdfOf([{ name: "a banner", page: "/MediaBox [0 0 3000 3000]", seen: [3000, 3000] }]));
+    const { client, asked, committed } = api();
+    await expect(client.sealDocument({ file, documentType: "invoice", placement: { x: 36, y: 36, width: 2001 } })).rejects.toThrow("placement.width must be between 1 and 2000 pt");
+    expect(asked).toEqual([]);
+    for (const width of [1, 2000]) {
+      await client.sealDocument({ file, documentType: "invoice", placement: { x: 36, y: 36, width } });
+      expect(committed().qr_placement.width).toBe(width);
+    }
+  });
+
+  it("a corner, a unit or a page of null is none given", async () => {
+    const file = Buffer.from(pdfOf([sheet("a plain Letter page")]));
+    const { client } = api();
+    const byHand = await client.sealDocument({ file, documentType: "invoice", placement: { anchor: null, units: null, page: null, x: 36, y: 36, width: 72 } as never });
+    expectQr((await asShown(byHand.sealedPdf))[0]!, cornerOf("top-left", [612, 792], 36, 72), byHand.verifyUrl, "by hand");
+    for (const more of [{}, { qrWidthPt: 72 }]) {
+      const auto = await client.sealDocument({ file, documentType: "invoice", placement: { mode: "auto", preferredAnchor: null, ...more } as never });
+      expect(auto.autoPlacement![0]!.anchorTried).toBe("bottom-right");
+    }
+  });
+
+  it("a page with nothing on it, its list of drawings empty or none at all, and a PDF behind a control character: each gets its QR", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]).node.set(PDFName.of("Contents"), doc.context.obj([]));
+    doc.addPage([612, 792]).node.delete(PDFName.of("Contents"));
+    const { client } = api();
+    const sealed = await client.sealDocument({ file: Buffer.from(await doc.save()), documentType: "invoice", allPages: true });
+    for (const [i, page] of (await asShown(sealed.sealedPdf)).entries()) {
+      expectQr(page, cornerOf("bottom-right", [612, 792], 36, 72), sealed.verifyUrl.replace("#", `&p=${i + 1}#`), `page ${i + 1}`);
+    }
+    for (const placement of [undefined, "auto"] as const) {
+      const behind = await client.sealDocument({ file: Buffer.concat([Buffer.from([4]), pdfOf([sheet("a plain Letter page")])]), documentType: "invoice", ...(placement ? { placement } : {}) });
+      expect(behind.sealMode).toBe("stamped");
+      const auto = behind.autoPlacement?.[0];
+      expectQr((await asShown(behind.sealedPdf))[0]!, auto ? { left: auto.x, top: auto.y, size: auto.widthPt } : cornerOf("bottom-right", [612, 792], 36, 72), behind.verifyUrl, placement ?? "default corner");
     }
   });
 });

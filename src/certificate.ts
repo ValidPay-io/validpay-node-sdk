@@ -77,6 +77,7 @@ const QR_WIDTH_PT = 1.6 * 72;
 
 interface PdfFont {
   widthOfTextAtSize(text: string, size: number): number;
+  getCharacterSet(): number[];
 }
 
 async function loadPdfLib() {
@@ -128,6 +129,26 @@ function wrapText(text: string, font: PdfFont, size: number, maxWidth: number): 
     if (line) out.push(line);
   }
   return out;
+}
+
+/** Letters that Unicode does not take apart, and the plain ones they are read as. */
+const PLAIN: Record<string, string> = { Ł: "L", ł: "l", Đ: "D", đ: "d", ı: "i" };
+
+/**
+ * `text` in the letters that the certificate's font has, those of Western Europe. pdf-lib refuses every other one,
+ * and with it the seal: a Word file with a Romanian or a Greek name could not be sealed. A letter that the font lacks
+ * loses its marks (ț becomes t); one that it does not have then either becomes "?". The sealed record keeps the text
+ * as it was given.
+ */
+function inItsLetters(text: string, font: PdfFont): string {
+  const known = new Set(font.getCharacterSet());
+  const has = (letter: string): boolean => known.has(letter.codePointAt(0)!);
+  return Array.from(text.normalize("NFC"), (letter) => {
+    if (has(letter)) return letter;
+    if (/[\p{M}\p{C}]/u.test(letter)) return ""; // a mark by itself, or a sign that nobody sees
+    if (/\p{Pd}/u.test(letter)) return "-";
+    return PLAIN[letter] ?? (Array.from(letter.normalize("NFKD")).filter(has).join("") || "?");
+  }).join("");
 }
 
 /** Truncate a value for a single summary line so the certificate stays tidy. */
@@ -205,9 +226,9 @@ export async function buildCertificatePdf(info: CertificateInfo): Promise<Certif
   const VALUE_SIZE = 11;
   for (const row of rows) {
     if (y < MARGIN + 120) break; // never collide with the footer
-    draw(row.label.toUpperCase(), MARGIN, y, LABEL_SIZE, bold, muted);
+    draw(inItsLetters(row.label.toUpperCase(), bold), MARGIN, y, LABEL_SIZE, bold, muted);
     y -= 13;
-    const lines = wrapText(row.value, font, VALUE_SIZE, Math.max(120, textWidth));
+    const lines = wrapText(inItsLetters(row.value, font), font, VALUE_SIZE, Math.max(120, textWidth));
     for (const line of lines) {
       if (y < MARGIN + 110) break;
       draw(line, MARGIN, y, VALUE_SIZE, font, ink);
@@ -225,7 +246,7 @@ export async function buildCertificatePdf(info: CertificateInfo): Promise<Certif
     color: rule,
   });
   draw("Scan the QR to verify this document and download the authentic original.", MARGIN, footY + 4, 9.5, font, ink);
-  const urlLines = wrapText(`Verify: ${info.verificationUrl}`, font, 8.5, PAGE_W - 2 * MARGIN);
+  const urlLines = wrapText(inItsLetters(`Verify: ${info.verificationUrl}`, font), font, 8.5, PAGE_W - 2 * MARGIN);
   let fy = footY - 10;
   for (const line of urlLines.slice(0, 2)) {
     draw(line, MARGIN, fy, 8.5, font, muted);

@@ -104,6 +104,13 @@ describe("detectInputType (magic bytes, never the extension)", () => {
     for (const before of ["\ufeff", "\r\n\t \f\n", "\x1b%-12345X@PJL ENTER LANGUAGE=PDF\r\n", "Warning: \u00e9t\u00e9\n\n"]) {
       expect(detectInputType(Buffer.concat([Buffer.from(before), pdf])), JSON.stringify(before)).toBe("pdf");
     }
+    // Nor do control characters alone. (A file as an old Mac packed it goes on with its name: another file.)
+    for (const before of ["\0", "\x04\r\n", "\x01\x02\x03"]) {
+      expect(detectInputType(Buffer.concat([Buffer.from(before), pdf])), JSON.stringify(before)).toBe("pdf");
+    }
+    const packed = Buffer.alloc(128);
+    packed[1] = packed.write("check.pdf", 2);
+    expect(detectInputType(Buffer.concat([packed, pdf]))).toBe("unknown");
     // A picture with a PDF behind its first bytes is the picture, also where these could be text.
     expect(detectInputType(Buffer.concat([Buffer.from("GIF89a    "), pdf]))).toBe("gif");
     for (const type of ["png", "jpeg", "gif", "webp", "tiff"] as const) {
