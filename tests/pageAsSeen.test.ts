@@ -394,6 +394,8 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
 
   /** The same with its last byte, the last of its check sum, changed. */
   const wrongSum = (zipped: Uint8Array) => Buffer.from(zipped.map((value, n) => (n === zipped.length - 1 ? value ^ 1 : value)));
+  /** Not only its check sum is gone: it ends in the middle of a text. */
+  const CUT_IN_A_TEXT = deflateSync(`${OPEN} BT /F1 12 Tf (${"a word and more ".repeat(20)}) Tj ET`).subarray(0, -14);
 
   it("a drawing is read however programs usually pack it, and looks as it did", async () => {
     const zipped = deflateSync(STRAY);
@@ -433,6 +435,7 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       // Read, but whether it came out as it went in is not known: a restore too many stays in it.
       ["its check sum does not fit", wrongSum(zipped), { Filter: "FlateDecode" }],
       ["its check sum is a byte short", zipped.subarray(0, -1), { Filter: "FlateDecode" }],
+      ["cut off in its middle, inside a text", CUT_IN_A_TEXT, { Filter: "FlateDecode" }],
       ["in letters, with a restore too many", ascii85(zipped), { Filter: ["ASCII85Decode", "FlateDecode"] }],
       ["in letters only, with one", ascii85(Buffer.from(STRAY)), { Filter: "ASCII85Decode" }],
       ["17 MB of steps", OPEN.padEnd(17 * 1024 * 1024), {}],
@@ -448,6 +451,12 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     }
     // One of 15 MB is read: the closing that it lacks is there.
     expect(await piecesOf(await stamped(await drawnPdf(OPEN.padEnd(15 * 1024 * 1024))))).toHaveLength(5);
+  });
+
+  it("a drawing that is cut off inside a text is sealed as it is, and pdf.js shows the QR", async () => {
+    // (Once it stands in a list, pdf.js leaves out a piece that it cannot unpack. A bracket to close the text would stand alone then, and end the page there.)
+    const [page] = await asShown(await stamped(await drawnPdf(await packed(CUT_IN_A_TEXT, { Filter: "FlateDecode" }))));
+    await expectQr(page!, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, "cut off inside a text");
   });
 
   it("what is read of a document's drawings counts together, over all the pages that are sealed", async () => {
