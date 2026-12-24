@@ -543,16 +543,13 @@ async function sealSidecarWithHttp(
 
     // ── 4. Generate the certificate PDF (QR carrier) ──────────────────────
     const { reference, dateIssued, expirationDate, notes, ...extraFields } = fields;
-    const disclosed: CertificateField[] = [];
-    if (reference !== undefined) disclosed.push({ label: "Reference", value: String(reference) });
-    if (dateIssued !== undefined) disclosed.push({ label: "Date issued", value: String(dateIssued) });
-    if (expirationDate !== undefined) {
-      disclosed.push({ label: "Expiration", value: String(expirationDate) });
-    }
-    if (notes !== undefined) disclosed.push({ label: "Notes", value: String(notes) });
-    for (const [k, v] of Object.entries(extraFields)) {
-      if (v !== undefined && v !== null) disclosed.push({ label: k, value: String(v) });
-    }
+    // (The labels of the four that the API knows are ours; any other stays as it was given.)
+    const disclosed: CertificateField[] = [
+      ...Object.entries({ REFERENCE: reference, "DATE ISSUED": dateIssued, EXPIRATION: expirationDate, NOTES: notes }),
+      ...Object.entries(extraFields),
+    ]
+      .filter(([, value]) => value != null)
+      .map(([label, value]) => ({ label, value: typeof value === "object" ? JSON.stringify(value) : String(value) }));
     const verificationUrl =
       reserve.verification_url ??
       `${verifyBase}/verify/${encodeURIComponent(intentId)}?t=${encodeURIComponent(tenant)}&m=${encodeURIComponent(qrMac)}`;
@@ -564,6 +561,7 @@ async function sealSidecarWithHttp(
       fileName,
       documentType: params.documentType,
       ...(params.issuerName !== undefined ? { issuerName: params.issuerName } : {}),
+      sealedAt: new Date(),
       disclosedFields: disclosed,
       tenant,
       qrMac,

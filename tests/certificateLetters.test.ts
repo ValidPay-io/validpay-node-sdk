@@ -1,24 +1,57 @@
 /**
- * The certificate of a file that cannot be stamped is set in a standard font, which
- * has the letters of Western Europe alone: a file named in others, or a field written
- * in them, must be sealed all the same. The certificate shows the nearest letters, the
- * sealed record keeps the text as it was given.
+ * The certificate of a file that cannot be stamped, through the whole seal. It is set in a
+ * standard font, which has the letters of Western Europe alone: a file named in others, or a
+ * field written in them, is sealed all the same, and the sealed record keeps the text as it was
+ * given. (The letters and the lines by themselves: tests/certificateText.test.ts.)
  */
-import { describe, it, expect } from "vitest";
-import { PDFDocument, StandardFonts } from "pdf-lib";
-import { buildCertificatePdf, inItsLetters } from "../src/certificate.js";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
+import { buildCertificatePdf } from "../src/certificate.js";
 import { ValidPayClient } from "../src/client.js";
 
 const ID = "vp_letters00001";
+/** What every certificate here has. */
+const ANY = { intentId: ID, key: "k", verifyUrl: "https://v.example/v/x#k", verificationUrl: "https://v.example/v/x", fileName: "a.docx", documentType: "offer", sealedAt: new Date("2025-01-02T03:04:05Z") };
 
-async function linesOn(pdf: Uint8Array): Promise<{ text: string; ends: number }[]> {
+afterEach(() => void vi.useRealTimers());
+
+/** A client whose API takes every seal, and what it was asked. */
+function sealing() {
+  const asked: string[] = [];
+  const sent: Record<string, unknown> = {};
+  const client = new ValidPayClient({
+    apiKey: "test_key",
+    baseUrl: "https://api.example.test",
+    fetch: (async (url: unknown, init?: RequestInit) => {
+      asked.push(String(url).replace(/^.*\/v1/, "/v1"));
+      if (String(url).endsWith("/commit")) Object.assign(sent, JSON.parse(String(init!.body)));
+      return new Response(JSON.stringify({ intent_id: ID, retrieval_id: ID, qr_mac: "Ab3dEf5h", status: "active" }), { status: 201, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch,
+  });
+  return { client, asked, sent };
+}
+const file = Buffer.from("504b0304140006000102030405", "hex");
+
+/** The lines on it, as they are drawn, each with where it ends and how high it stands. */
+async function linesOn(pdf: Uint8Array): Promise<{ text: string; ends: number; y: number }[]> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf), verbosity: 0 });
   const { items } = await (await (await task.promise).getPage(1)).getTextContent();
   await task.destroy();
-  return items.flatMap((i) => ("str" in i && i.str.trim() ? [{ text: i.str, ends: (i.transform[4] as number) + i.width }] : []));
+  return items.flatMap((i) => ("str" in i && i.str.trim() ? [{ text: i.str, ends: (i.transform[4] as number) + i.width, y: i.transform[5] as number }] : []));
 }
-const writtenOn = async (pdf: Uint8Array) => (await linesOn(pdf)).map(({ text }) => text).join(" ");
+const writtenOn = async (pdf: Uint8Array) => (await linesOn(pdf)).map(({ text }) => text);
+/** The summary: from "FILE" to the footer. */
+const summaryOf = (lines: string[]) => lines.slice(lines.indexOf("FILE"), lines.findIndex((line) => line.startsWith("Scan the QR to verify")));
+
+/** How high the lines stand that are drawn across the left column, and no further. */
+async function acrossTheColumn(pdf: Uint8Array): Promise<number[]> {
+  const doc = await PDFDocument.load(pdf);
+  const contents = doc.getPage(0).node.Contents();
+  const pieces = (contents instanceof PDFArray ? contents.asArray() : [contents]).map((piece) => doc.context.lookup(piece) as PDFRawStream);
+  const drawing = pieces.map((piece) => Buffer.from(decodePDFRawStream(piece).decode()).toString("latin1")).join("\n");
+  return [...drawing.matchAll(/^54 ([\d.]+) m\n([\d.]+) \1 l$/gm)].filter(([, , to]) => Math.abs(Number(to) - 424.8) < 0.01).map(([, y]) => Number(y));
+}
 
 describe("a certificate in letters that its font does not have", () => {
   it.each([
@@ -29,89 +62,67 @@ describe("a certificate in letters that its font does not have", () => {
     ["a sign that nobody sees, and a picture", "plan\u200b \ud83d\ude00\ufe0f.docx", "plan ?.docx"],
     ["a third, a minus, a word struck out", "Fee \u2153, balance \u2212120, n\u0336o\u0336.docx", "Fee ?, balance -120, n?o?.docx"],
   ])("%s", async (_, name, written) => {
-    const asked: string[] = [];
-    let commit: Record<string, unknown> = {};
-    const client = new ValidPayClient({
-      apiKey: "test_key",
-      baseUrl: "https://api.example.test",
-      fetch: (async (url: unknown, init?: RequestInit) => {
-        asked.push(String(url).replace(/^.*\/v1/, "/v1"));
-        if (String(url).endsWith("/commit")) commit = JSON.parse(String(init!.body)) as Record<string, unknown>;
-        return new Response(JSON.stringify({ intent_id: ID, retrieval_id: ID, qr_mac: "Ab3dEf5h", status: "active" }), { status: 201, headers: { "Content-Type": "application/json" } });
-      }) as unknown as typeof fetch,
-    });
-    const sealed = await client.sealDocument({
-      file: Buffer.from("504b0304140006000102030405", "hex"),
-      fileName: name,
-      documentType: "report",
-      issuerName: name,
-      // (In capitals the label becomes a Greek letter.)
-      fields: { notes: name, "\u00b5": name },
-    });
+    const { client, asked, sent } = sealing();
+    const sealed = await client.sealDocument({ file, fileName: name, documentType: "report", issuerName: name, fields: { notes: name, [name]: name } });
     expect(sealed.sealMode).toBe("sidecar");
     expect(asked).toEqual(["/v1/intent/reserve", "/v1/intent/commit"]);
-    expect(commit).toMatchObject({ file_original_name: name, notes: name, metadata: { "\u00b5": name } });
-    // The file, the issuer, the notes and the field.
-    expect((await writtenOn(sealed.sealedPdf)).split(written).length - 1).toBe(4);
+    expect(sent).toMatchObject({ file_original_name: name, notes: name, metadata: { [name]: name } });
+    // The file, the issuer, the notes, and the field with its name.
+    expect((await writtenOn(sealed.sealedPdf)).filter((line) => line === written)).toHaveLength(5);
+  });
+
+  it("the address of the verify page in other letters stops none", async () => {
+    const verificationUrl = "https://\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430.example/v/x";
+    const { pdf } = await buildCertificatePdf({ ...ANY, verifyUrl: `${verificationUrl}#k`, verificationUrl });
+    expect(await writtenOn(pdf)).toContain("Verify: https://????????.example/v/x");
   });
 });
 
-it("the address of the verify page in other letters stops no certificate", async () => {
-  const verificationUrl = "https://\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430.example/v/x";
-  const { pdf } = await buildCertificatePdf({ intentId: ID, key: "k", verifyUrl: `${verificationUrl}#k`, verificationUrl, fileName: "a.docx", documentType: "offer" });
-  expect(await writtenOn(pdf)).toContain("Verify: https://????????.example/v/x");
-});
-
-describe("what the certificate prints never reads as something else", () => {
-  const helvetica = async () => (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
-
-  it.each([
-    ["\u2153 x\u2074 \u2460 \uff15 CO\u2082 \u00bd m\u00b2", "? x? ? ? CO? \u00bd m\u00b2"],
-    ["\u2212120 \u20ac, A\u20111", "-120 \u20ac, A-1"],
-    ["\u2260 5, 2\u207f, 20 \u2103, \u2116 7, \uf8ff", "? 5, 2?, 20 ?, ? 7, ?"],
-    ["1\u03360\u0336 80, N\u0336o\u0336t\u0336 paid", "1?0? 80, N?o?t? paid"],
-    ["x\u0304 e\u0323\u0301 \u01ff", "x e \u00f8"],
-    ["\ufb01n, o\ufb03ce", "fin, office"],
-    ["Ver\u00adtrag 1\u00ad2 \u00a9\ufe0f", "Vertrag 12 \u00a9"],
-    ["Offer\tno.\n7\u2028of\u3000May", "Offer no. 7 of May"],
-    ["cut \ud83d", "cut "],
-  ])("%j is printed as %j", async (given, printed) => {
-    const font = await helvetica();
-    expect(inItsLetters(given, font)).toBe(printed);
-    expect(inItsLetters(printed, font)).toBe(printed);
+describe("the summary on a certificate", () => {
+  it("our own rows stand above a line, and under it the fields as they were given", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T09:05:07.250Z") });
+    const { client, sent } = sealing();
+    const fields = { reference: "C-7", notes: "first\nsecond", "Power (mW)": 5, "ISSUED BY": "Somebody", parts: [{ name: "A1", count: 2 }], none: null, empty: "", paid: false };
+    const { sealedPdf } = await client.sealDocument({ file, fileName: "plan.docx", documentType: "offer", issuerName: "Acme", fields });
+    vi.useRealTimers();
+    const lines = await linesOn(sealedPdf);
+    expect(summaryOf(lines.map(({ text }) => text))).toEqual([
+      ...["FILE", "plan.docx", "DOCUMENT TYPE", "offer", "ISSUED BY", "Acme", "SEALED", "2026-12-24 09:05:07 UTC", "VERIFICATION ID", ID],
+      ...["REFERENCE", "C-7", "NOTES", "first", "second", "Power (mW)", "5", "ISSUED BY", "Somebody", "parts", '[{"name":"A1","count":2}]', "paid", "false"],
+    ]);
+    const [above, under] = [ID, "REFERENCE"].map((text) => lines.find((line) => line.text === text)!.y);
+    const drawn = await acrossTheColumn(sealedPdf);
+    expect(drawn).toHaveLength(1);
+    expect([above! > drawn[0]!, drawn[0]! > under!], `${above}, ${drawn[0]}, ${under}`).toEqual([true, true]);
+    // The sealed record has every field, as it was given.
+    expect(sent).toMatchObject({ reference: "C-7", notes: "first\nsecond", metadata: { "Power (mW)": 5, parts: [{ name: "A1", count: 2 }], none: null, empty: "", paid: false } });
   });
 
-  it("every sign there is: as it is, without its marks, a dash as \"-\", or \"?\"; and none stops a certificate, small or as a capital", async () => {
-    const font = await helvetica();
-    const other: string[] = [];
-    for (let from = 0; from < 0x110000; from += 0x1000) {
-      const signs = Array.from({ length: 0x1000 }, (_, i) => String.fromCodePoint(from + i)).filter((sign) => sign !== "\u00b6");
-      const printed = inItsLetters(signs.join("\u00b6"), font).split("\u00b6");
-      expect(printed.length).toBe(signs.length);
-      for (const text of [printed.join(""), inItsLetters(signs.map((sign) => sign.toUpperCase()).join(""), font)]) font.encodeText(text);
-      signs.forEach((sign, i) => {
-        const out = printed[i]!;
-        const right =
-          /^\?+$/.test(out) ||
-          out === sign.normalize("NFC") ||
-          (/\p{L}/u.test(sign) && out === sign.normalize("NFD").replace(/\p{M}/gu, "")) ||
-          (out === "" && /[\p{DI}\p{Cc}\p{Cs}]/u.test(sign)) ||
-          (out === " " && /\s/.test(sign)) ||
-          (out === "-" && /[\p{Pd}\u2212]/u.test(sign));
-        if (!right) other.push(`${sign} ${out}`);
-      });
-    }
-    // But for these ten, which are read as what is printed.
-    expect(other).toEqual(["\u0110 D", "\u0111 d", "\u0131 i", "\u0141 L", "\u0142 l", "\ufb00 ff", "\ufb01 fi", "\ufb02 fl", "\ufb03 ffi", "\ufb04 ffl"]);
-  }, 60_000);
-});
+  it("without an issuer and without fields: no empty row, and no line under ours", async () => {
+    const { pdf } = await buildCertificatePdf(ANY);
+    expect(summaryOf(await writtenOn(pdf))).toEqual(["FILE", "a.docx", "DOCUMENT TYPE", "offer", "SEALED", "2025-01-02 03:04:05 UTC", "VERIFICATION ID", ID]);
+    expect(await acrossTheColumn(pdf)).toEqual([]);
+  });
 
-it.each(["", "Offer "])("a long word goes on in the next line, not over the QR beside it: %j in front", async (before) => {
-  const word = "Angebot_2025-11-03_Firma_Mustermann_und_Partner_GmbH_unterschrieben_v2.xlsx";
-  const { pdf } = await buildCertificatePdf({ intentId: ID, key: "k", verifyUrl: "https://v.example/v/x#k", verificationUrl: "https://v.example/v/x", fileName: before + word, documentType: "offer" });
-  const lines = (await linesOn(pdf)).filter(({ text }) => text !== ID && /_|xlsx|Offer/.test(text));
-  expect(lines.map(({ text }) => text).join("").replace(/\s/g, "")).toBe(before.trim() + word);
-  expect(lines.length).toBeGreaterThan(1);
-  // The QR begins 1.6 inches in front of the right margin, and there are 18 points between.
-  for (const { ends } of lines) expect(ends).toBeLessThanOrEqual(612 - 54 - 115.2 - 18 + 0.01);
+  it("the time of the seal is asked for: without it there is no certificate, and not today's date on it", async () => {
+    await expect(buildCertificatePdf({ ...ANY, sealedAt: undefined as unknown as Date })).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("more fields than there is room for: the page says so", async () => {
+    const disclosedFields = Array.from({ length: 40 }, (_, i) => ({ label: `Item ${i}`, value: `N-${i}` }));
+    const lines = summaryOf(await writtenOn((await buildCertificatePdf({ ...ANY, disclosedFields })).pdf));
+    expect(lines.slice(0, 12)).toEqual(["FILE", "a.docx", "DOCUMENT TYPE", "offer", "SEALED", "2025-01-02 03:04:05 UTC", "VERIFICATION ID", ID, "Item 0", "N-0", "Item 1", "N-1"]);
+    expect(lines.at(-1)).toBe("\u2026");
+    expect(lines).not.toContain("Item 39");
+  });
+
+  it.each(["", "Offer "])("a long word goes on in the next line, not over the QR beside it: %j in front", async (before) => {
+    const word = "Angebot_2025-11-03_Firma_Mustermann_und_Partner_GmbH_unterschrieben_v2.xlsx";
+    const { pdf } = await buildCertificatePdf({ ...ANY, fileName: before + word });
+    const lines = (await linesOn(pdf)).filter(({ text }) => text !== ID && /_|xlsx|Offer/.test(text));
+    expect(lines.map(({ text }) => text).join("").replace(/\s/g, "")).toBe(before.trim() + word);
+    expect(lines.length).toBeGreaterThan(1);
+    // The QR begins 1.6 inches in front of the right margin, and there are 18 points between.
+    for (const { ends } of lines) expect(ends).toBeLessThanOrEqual(612 - 54 - 115.2 - 18 + 0.01);
+  });
 });

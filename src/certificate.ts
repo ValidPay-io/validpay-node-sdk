@@ -21,6 +21,7 @@
 import { ValidPayError } from "./types.js";
 import { embedQr, resolveQrRect, type QrPlacement } from "./pdf.js";
 import { decideBrandedQr, PT_PER_MM } from "./brandedQr.js";
+import { LABEL_SIZE, VALUE_SIZE, inItsColumn, inItsLetters, wrapped } from "./certificateText.js";
 
 /** A disclosed key/value the issuer chose to show verifiers, for the summary. */
 export interface CertificateField {
@@ -41,8 +42,8 @@ export interface CertificateInfo {
   fileName: string;
   /** Document type, e.g. `"invoice"`, `"contract"`. */
   documentType: string;
-  /** When the seal was made. Default: now. */
-  sealedAt?: Date;
+  /** When the document was sealed. */
+  sealedAt: Date;
   /** Issuing organization display name, when the caller knows it. */
   issuerName?: string;
   /** Disclosed plaintext fields to summarize (reference, notes, …). */
@@ -75,11 +76,6 @@ const RULE = [0.85, 0.87, 0.9] as const;
 /** Certificate QR: 1.6in — comfortably above the branded-mark threshold. */
 const QR_WIDTH_PT = 1.6 * 72;
 
-interface PdfFont {
-  widthOfTextAtSize(text: string, size: number): number;
-  getCharacterSet(): number[];
-}
-
 async function loadPdfLib() {
   try {
     return await import("pdf-lib");
@@ -92,69 +88,12 @@ async function loadPdfLib() {
   }
 }
 
-/** Break `text` at its spaces into lines no wider than `maxWidth` at `size`. A word that is wider goes on
- *  in the next line, wherever it stands: beside the column is the QR. */
-function wrapText(text: string, font: PdfFont, size: number, maxWidth: number): string[] {
-  const fits = (line: string): boolean => font.widthOfTextAtSize(line, size) <= maxWidth;
-  const out: string[] = [];
-  let line = "";
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    if (fits(line ? `${line} ${word}` : word)) {
-      line = line ? `${line} ${word}` : word;
-      continue;
-    }
-    if (line) out.push(line);
-    line = "";
-    for (const letter of word) {
-      if (line && !fits(line + letter)) {
-        out.push(line);
-        line = "";
-      }
-      line += letter;
-    }
-  }
-  if (line) out.push(line);
-  return out;
-}
-
-/** Letters that are no plain one with a mark, and the plain ones they are read as. */
-const PLAIN: Record<string, string> = { Ł: "L", ł: "l", Đ: "D", đ: "d", ı: "i", ﬀ: "ff", ﬁ: "fi", ﬂ: "fl", ﬃ: "ffi", ﬄ: "ffl" };
-
-/**
- * `text` in the letters that the certificate's font has, those of Western Europe. pdf-lib refuses every other one,
- * and with it the seal: a Word file with a Romanian or a Greek name could not be sealed. A letter that the font lacks
- * loses its marks (ț becomes t). Whatever else it lacks becomes "?", which a person sees, and never a part of what it
- * was: one third is not "13", "≠" is not "=", and a word that is struck out does not read as if it stood. The sealed
- * record keeps the text as it was given.
- */
-export function inItsLetters(text: string, font: PdfFont): string {
-  const known = new Set(font.getCharacterSet());
-  const has = (letter: string): boolean => known.has(letter.codePointAt(0)!);
-  // First without the signs that nobody sees, and without the marks behind a letter, but for a stroke through it.
-  const seen = text.replace(/\p{DI}/gu, "").normalize("NFC").replace(/(\p{L})[^\P{M}\u0334-\u0338\u20D0-\u20FF]+/gu, "$1");
-  return Array.from(seen, (letter) => {
-    if (has(letter)) return letter;
-    if (/\s/.test(letter)) return " ";
-    if (/[\p{Cc}\p{Cs}]/u.test(letter)) return ""; // a control sign, or half of a sign
-    if (/[\p{Pd}\u2212]/u.test(letter)) return "-"; // a dash, or the minus of mathematics
-    if (PLAIN[letter]) return PLAIN[letter];
-    const plain = /\p{L}/u.test(letter) ? letter.normalize("NFD").charAt(0) : "?";
-    return has(plain) ? plain : "?";
-  }).join("");
-}
-
-/** Truncate a value for a single summary line so the certificate stays tidy. */
-function clip(value: string, max = 240): string {
-  const v = value.replace(/\s+/g, " ").trim();
-  return v.length > max ? `${v.slice(0, max - 1)}…` : v;
-}
-
 /**
  * Build the sidecar seal certificate PDF for a non-stampable file.
  */
 export async function buildCertificatePdf(info: CertificateInfo): Promise<CertificateResult> {
-  if (!info.intentId || !info.key || !info.verifyUrl) {
-    throw new ValidPayError("invalid_argument", "certificate needs intentId, key and verifyUrl");
+  if (!info.intentId || !info.key || !info.verifyUrl || !info.sealedAt) {
+    throw new ValidPayError("invalid_argument", "certificate needs intentId, key, verifyUrl and sealedAt");
   }
   const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
   const doc = await PDFDocument.create();
@@ -168,6 +107,8 @@ export async function buildCertificatePdf(info: CertificateInfo): Promise<Certif
 
   const draw = (text: string, x: number, y: number, size: number, f = font, color = ink) =>
     page.drawText(text, { x, y, size, font: f, color });
+  const across = (at: number, to = PAGE_W - MARGIN) =>
+    page.drawLine({ start: { x: MARGIN, y: at }, end: { x: to, y: at }, thickness: 1, color: rule });
 
   let y = PAGE_H - MARGIN;
 
@@ -176,12 +117,7 @@ export async function buildCertificatePdf(info: CertificateInfo): Promise<Certif
   y -= 30;
   draw("Cryptographically sealed with ValidPay · KeyHalve", MARGIN, y - 12, 10.5, font, muted);
   y -= 24;
-  page.drawLine({
-    start: { x: MARGIN, y },
-    end: { x: PAGE_W - MARGIN, y },
-    thickness: 1,
-    color: rule,
-  });
+  across(y);
 
   // ── QR (top-right, under the header rule) via the shared branded path ───
   const qrInsetRight = MARGIN;
@@ -196,49 +132,29 @@ export async function buildCertificatePdf(info: CertificateInfo): Promise<Certif
   // Reserve the QR block on the left-column layout (text wraps before it).
   const qrLeftEdge = PAGE_W - MARGIN - QR_WIDTH_PT;
   const textRight = qrLeftEdge - 18;
-  const textWidth = textRight - MARGIN;
 
-  // ── Body: labeled summary rows (left column, clear of the QR) ──────────
-  y -= 26;
-  const sealedAt = info.sealedAt ?? new Date();
-  const rows: CertificateField[] = [
-    { label: "File", value: clip(info.fileName, 90) },
-    { label: "Document type", value: clip(info.documentType, 90) },
-    ...(info.issuerName ? [{ label: "Issued by", value: clip(info.issuerName, 90) }] : []),
-    { label: "Sealed", value: sealedAt.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC") },
-    { label: "Verification ID", value: info.intentId },
+  // ── Body: the summary (left column, clear of the QR and of the footer) ──
+  // Our own labels are in capitals; the caller's stay as they were given: "mW" is not "MW".
+  const ours: CertificateField[] = [
+    { label: "FILE", value: info.fileName },
+    { label: "DOCUMENT TYPE", value: info.documentType },
+    { label: "ISSUED BY", value: info.issuerName ?? "" },
+    { label: "SEALED", value: info.sealedAt.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC") },
+    { label: "VERIFICATION ID", value: info.intentId },
   ];
-  for (const f of info.disclosedFields ?? []) {
-    if (f.value !== undefined && f.value !== null && String(f.value).trim() !== "") {
-      rows.push({ label: clip(f.label, 40), value: clip(String(f.value)) });
-    }
-  }
-
-  const LABEL_SIZE = 8.5;
-  const VALUE_SIZE = 11;
-  for (const row of rows) {
-    if (y < MARGIN + 120) break; // never collide with the footer
-    draw(inItsLetters(row.label.toUpperCase(), bold), MARGIN, y, LABEL_SIZE, bold, muted);
-    y -= 13;
-    const lines = wrapText(inItsLetters(row.value, font), font, VALUE_SIZE, Math.max(120, textWidth));
-    for (const line of lines) {
-      if (y < MARGIN + 110) break;
-      draw(line, MARGIN, y, VALUE_SIZE, font, ink);
-      y -= 15;
-    }
-    y -= 8;
+  const theirs = (info.disclosedFields ?? []).map(({ label, value }) => ({ label: String(label), value: String(value ?? "") }));
+  const column = { top: y - 26, lowest: MARGIN + 110, width: textRight - MARGIN };
+  for (const { kind, text, y: at } of inItsColumn(ours, theirs, column, font, bold)) {
+    if (kind === "label") draw(text, MARGIN, at, LABEL_SIZE, bold, muted);
+    else if (kind === "value") draw(text, MARGIN, at, VALUE_SIZE);
+    else across(at, textRight);
   }
 
   // ── Footer: how to verify (key-free URL; the KEY rides only in the QR) ──
   const footY = MARGIN + 46;
-  page.drawLine({
-    start: { x: MARGIN, y: footY + 20 },
-    end: { x: PAGE_W - MARGIN, y: footY + 20 },
-    thickness: 1,
-    color: rule,
-  });
+  across(footY + 20);
   draw("Scan the QR to verify this document and download the authentic original.", MARGIN, footY + 4, 9.5, font, ink);
-  const urlLines = wrapText(inItsLetters(`Verify: ${info.verificationUrl}`, font), font, 8.5, PAGE_W - 2 * MARGIN);
+  const urlLines = wrapped(inItsLetters(`Verify: ${info.verificationUrl}`, font), font, 8.5, PAGE_W - 2 * MARGIN);
   let fy = footY - 10;
   for (const line of urlLines.slice(0, 2)) {
     draw(line, MARGIN, fy, 8.5, font, muted);
