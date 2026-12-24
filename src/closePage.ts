@@ -5,7 +5,7 @@
  *
  * pdf-lib is handed in, not imported: it is an optional peer dependency.
  */
-import { constants, inflateRawSync, inflateSync } from "node:zlib";
+import { inflateRawSync, inflateSync } from "node:zlib";
 import { leftOpen } from "./leftOpen.js";
 import type { LibOfLists, PageWithList } from "./ownList.js";
 
@@ -88,7 +88,8 @@ function unpacked(lib: LibOfSteps, piece: unknown, toRead: LeftToRead): { steps:
     } catch (cause) {
       if ((cause as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw cause;
       // Is only its check sum wrong, or cut short? Viewers do not look at it, and draw what comes out without it.
-      steps = inflateRawSync(steps.subarray(2), { maxOutputLength: left, finishFlush: constants.Z_SYNC_FLUSH });
+      // (One that is cut off before it is refused here too: what viewers make of that differs.)
+      steps = inflateRawSync(steps.subarray(2), { maxOutputLength: left });
       exact = false;
     }
   }
