@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { ValidPayClient } from "../src/client.js";
 import { commitmentHash, combineKeyPieces, decryptBytes } from "../src/crypto.js";
+import { stampQrs } from "../src/pdf.js";
 import { ValidPayError } from "../src/types.js";
 
 // US Letter, points.
@@ -255,6 +256,14 @@ describe("sealDocument — one-call reserve→stamp→encrypt→commit", () => {
     expect([load.mock.calls.length, save.mock.calls.length]).toEqual([2, 1]);
     load.mockRestore();
     save.mockRestore();
+  });
+
+  it("allPages lets others have their turn between two pages", async () => {
+    const file = await blankPdf(5);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await stampQrs(file, [1, 2, 3, 4, 5].map((page) => ({ retrievalId: INTENT_ID, key: "a".repeat(43), placement: { page, x: 36, y: 36, width: 72 } })));
+    expect(timers.mock.calls.filter(([, ms]) => ms === 0)).toHaveLength(4);
+    timers.mockRestore();
   });
 
   it("reads the file from a path and derives <base>-sealed.pdf as the recorded name", async () => {
