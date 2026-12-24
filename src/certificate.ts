@@ -131,6 +131,7 @@ export function inItsLetters(text: string, font: PdfFont): string {
   const has = (letter: string): boolean => known.has(letter.codePointAt(0)!);
   return Array.from(text.normalize("NFC"), (letter) => {
     if (has(letter)) return letter;
+    if (/\s/.test(letter)) return " ";
     if (/[\p{M}\p{C}]/u.test(letter)) return ""; // a mark by itself, or a sign that nobody sees
     if (/\p{Pd}/u.test(letter)) return "-";
     return PLAIN[letter] ?? (Array.from(letter.normalize("NFKD")).filter(has).join("") || "?");
