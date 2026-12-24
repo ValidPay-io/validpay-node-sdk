@@ -19,7 +19,7 @@ import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ValidPayClient } from "../src/client.js";
 import { extractAutoObstacles } from "../src/autoPlace.js";
 import { leftOpen } from "../src/leftOpen.js";
-import { embedQr, readPdfPageSizes, type QrAnchor } from "../src/pdf.js";
+import { buildVerifyUrl, embedQr, readPdfPageSizes, type QrAnchor } from "../src/pdf.js";
 import { expectOneLine, type TextLine } from "./qrCaptionRead.js";
 
 interface Sheet {
@@ -778,6 +778,11 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
         expect(asked).toEqual([]);
       }
     }
+  });
+
+  it("a null for the address is none given", () => {
+    const link = ["vp_seal000001", "A".repeat(43)] as const;
+    expect(buildVerifyUrl(...link, { baseUrl: null as never })).toBe(buildVerifyUrl(...link));
   });
 
   it("a page that does not hang in the file's page tree is refused before anything is reserved", async () => {
