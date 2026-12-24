@@ -70,8 +70,8 @@ type Box = { x: number; y: number; width: number; height: number };
 interface Shown {
   width: number;
   height: number;
-  /** Every filled shape, from the page's top left corner as shown, in the order drawn, with its grey, and how many clips are in force for it. */
-  shapes: Array<Box & { dark: boolean; clips: number }>;
+  /** Every filled shape, from the page's top left corner as shown, in the order drawn, with its grey, how many clips are in force for it, and in how many texts and parts (layers) it stands. */
+  shapes: Array<Box & { dark: boolean; clips: number; inside: number }>;
   /** Every line of text, and where it begins, from the page's top left corner as shown. */
   lines: Array<{ str: string; x: number; y: number }>;
 }
@@ -91,11 +91,15 @@ async function asShown(bytes: Uint8Array): Promise<Shown[]> {
     let m: number[] = Array.from(view.transform as number[]);
     let dark = true;
     let clips = 0;
+    let [text, parts] = [0, 0];
     ops.fnArray.forEach((fn: number, i: number) => {
       const args = ops.argsArray[i] as unknown[];
       if (fn === pdfjs.OPS.save) kept.push([m, dark, clips]);
       else if (fn === pdfjs.OPS.restore) [m, dark, clips] = kept.pop() ?? [m, dark, clips];
       else if (fn === pdfjs.OPS.clip || fn === pdfjs.OPS.eoClip) clips++;
+      else if (fn === pdfjs.OPS.beginText || fn === pdfjs.OPS.endText) text = Number(fn === pdfjs.OPS.beginText);
+      else if (fn === pdfjs.OPS.beginMarkedContent || fn === pdfjs.OPS.beginMarkedContentProps) parts++;
+      else if (fn === pdfjs.OPS.endMarkedContent) parts = Math.max(0, parts - 1);
       else if (fn === pdfjs.OPS.transform) m = times(m, args as unknown as number[]);
       else if (fn === pdfjs.OPS.setFillRGBColor) dark = !/^#f/i.test(String(args[0]));
       else if (fn === pdfjs.OPS.constructPath) {
@@ -105,7 +109,7 @@ async function asShown(bytes: Uint8Array): Promise<Shown[]> {
         const at = (x: number, y: number) => [m[0]! * x + m[2]! * y + m[4]!, m[1]! * x + m[3]! * y + m[5]!] as const;
         const [ax, ay] = at(box[0]!, box[1]!);
         const [bx, by] = at(box[2]!, box[3]!);
-        shapes.push({ x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(ax - bx), height: Math.abs(ay - by), dark, clips });
+        shapes.push({ x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(ax - bx), height: Math.abs(ay - by), dark, clips, inside: text + parts });
       }
     });
     const written = ((await page.getTextContent()).items as Array<{ str: string; transform: number[] }>).filter((i) => i.str.trim() !== "");
@@ -129,6 +133,7 @@ function expectQr(page: Shown, want: { left: number; top: number; size: number }
   expect(ground, `${what}: a QR is on the page`).toBeDefined();
   expect(ground!.dark, `${what}: its light ground first`).toBe(false);
   expect(page.shapes.filter((shape) => shape.clips > 0), `${what}: nothing of the QR is clipped`).toEqual([]);
+  expect(page.shapes.filter((shape) => shape.inside > 0), `${what}: the QR belongs to no text and no part of the page`).toEqual([]);
   for (const [name, got, should] of [
     ["left", ground!.x, want.left],
     ["top", ground!.y, want.top],
@@ -277,7 +282,9 @@ async function drawnPdf(...pieces: Array<string | PDFRawStream>): Promise<Uint8A
   const doc = await PDFDocument.create();
   const page = doc.addPage([612, 792]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  page.node.set(PDFName.of("Resources"), doc.context.obj({ Font: { F1: font.ref } }));
+  const layer = doc.context.register(doc.context.obj({ Type: "OCG", Name: "Layer" }));
+  doc.catalog.set(PDFName.of("OCProperties"), doc.context.obj({ OCGs: [layer], D: { OFF: [layer] } }));
+  page.node.set(PDFName.of("Resources"), doc.context.obj({ Font: { F1: font.ref }, Properties: { L1: layer } }));
   page.node.set(PDFName.of("Contents"), doc.context.obj(pieces.map((p) => doc.context.register(typeof p === "string" ? doc.context.flateStream(Buffer.from(p, "latin1")) : p))));
   return doc.save();
 }
@@ -357,6 +364,10 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       const [theirs, after] = [await piecesOf(mixed), await piecesOf(await stamped(mixed))];
       expect(theirs.map((piece, n) => same(piece, after[n + 1]!)), Filter).toEqual([true, true]);
     }
+    // One in letters whose own check sum fits is as good as any other.
+    const summed = await drawnPdf(await packed(ascii85(deflateSync(move)), { Filter: ["ASCII85Decode", "FlateDecode"] }), "1 w Q 0 0 10 10 re f\n");
+    const [theirs, after] = [await piecesOf(summed), await piecesOf(await stamped(summed))];
+    expect(theirs.map((piece, n) => same(piece, after[n + 1]!))).toEqual([true, false]);
   });
 
   it("a piece that two pages share is written anew for the page that has nothing to restore there, and for that page alone", async () => {
@@ -394,8 +405,8 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
 
   /** The same with its last byte, the last of its check sum, changed. */
   const wrongSum = (zipped: Uint8Array) => Buffer.from(zipped.map((value, n) => (n === zipped.length - 1 ? value ^ 1 : value)));
-  /** Not only its check sum is gone: it ends in the middle of a text. */
-  const CUT_IN_A_TEXT = deflateSync(`${OPEN} BT /F1 12 Tf (${"a word and more ".repeat(20)}) Tj ET`).subarray(0, -14);
+  /** Not only its check sum is gone, but some bytes before it too. */
+  const cutOff = (drawing: string, strategy?: number) => deflateSync(drawing, { strategy }).subarray(0, -18);
 
   it("a drawing is read however programs usually pack it, and looks as it did", async () => {
     const zipped = deflateSync(STRAY);
@@ -410,6 +421,7 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       ["it has none", zippedOpen.subarray(0, -4), { Filter: "FlateDecode" }],
       ["it does not fit", wrongSum(zippedOpen), { Filter: "FlateDecode" }],
       ["in letters", ascii85(zippedOpen), { Filter: ["ASCII85Decode", "FlateDecode"] }],
+      ["in letters, with a restore too many", ascii85(zipped), { Filter: ["ASCII85Decode", "FlateDecode"] }],
       ["in letters only", ascii85(Buffer.from(OPEN)), { Filter: "ASCII85Decode" }],
       ["in the digits 0 to F", `${Buffer.from(OPEN).toString("hex")}>`, { Filter: "ASCIIHexDecode" }],
     ] as const) {
@@ -429,6 +441,11 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       ["a way nobody knows", OPEN, { Filter: "Nothing" }],
       ["kept in a file of its own", OPEN, { F: "other.txt" }],
       ["damaged", Buffer.from("no such thing"), { Filter: "FlateDecode" }],
+      ["damaged behind its first steps", Buffer.concat([Buffer.of(0x78, 0x9c), deflateRawSync(OPEN, { finishFlush: constants.Z_FULL_FLUSH }), Buffer.of(7)]), { Filter: "FlateDecode" }],
+      // Its steps would come out, but no viewer looks for them.
+      ["its first two bytes do not fit together", Buffer.concat([Buffer.of(0x78, 0x9d), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
+      ["they name another way of packing", Buffer.concat([Buffer.of(0x79, 0x18), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
+      ["they ask for a dictionary", Buffer.concat([Buffer.of(0x78, 0xbb), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
       ["a single byte", Buffer.of(0x78), { Filter: "FlateDecode" }],
       ["its two first bytes alone", Buffer.of(0x78, 0x9c), { Filter: "FlateDecode" }],
       ["with a predictor", deflateSync(rows), { Filter: "FlateDecode", DecodeParms: { Predictor: 12, Columns: 8 } }],
@@ -437,8 +454,7 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       // Read, but whether it came out as it went in is not known: a restore too many stays in it.
       ["its check sum does not fit", wrongSum(zipped), { Filter: "FlateDecode" }],
       ["its check sum is a byte short", zipped.subarray(0, -1), { Filter: "FlateDecode" }],
-      ["cut off in its middle, inside a text", CUT_IN_A_TEXT, { Filter: "FlateDecode" }],
-      ["in letters, with a restore too many", ascii85(zipped), { Filter: ["ASCII85Decode", "FlateDecode"] }],
+      ["cut off", deflateSync(STRAY.padEnd(400)).subarray(0, -5), { Filter: "FlateDecode" }],
       ["in letters only, with one", ascii85(Buffer.from(STRAY)), { Filter: "ASCII85Decode" }],
       ["17 MB of steps", OPEN.padEnd(17 * 1024 * 1024), {}],
       ["17 MB of steps in 17 KB", deflateSync(OPEN.padEnd(17 * 1024 * 1024)), { Filter: "FlateDecode" }],
@@ -455,10 +471,34 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     expect(await piecesOf(await stamped(await drawnPdf(OPEN.padEnd(15 * 1024 * 1024))))).toHaveLength(5);
   });
 
-  it("a drawing that is cut off inside a text is sealed as it is, and pdf.js shows the QR", async () => {
-    // (Once it stands in a list, pdf.js leaves out a piece that it cannot unpack. A bracket to close the text would stand alone then, and end the page there.)
-    const [page] = await asShown(await stamped(await drawnPdf(await packed(CUT_IN_A_TEXT, { Filter: "FlateDecode" }))));
-    await expectQr(page!, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, "cut off inside a text");
+  it("a drawing that is cut off gets what it lacks where it ends, and the QR is seen", async () => {
+    // Some pieces are packed with the letters that every program knows, others with letters of their own: of these, once
+    // they stand in a list, pdf.js draws nothing. Then what is put behind them stands alone, and must do no harm.
+    const known = ["a word and more ".repeat(20), "6120776f726420".repeat(20), "1 w 0 0 5 5 re f ".repeat(20)] as const;
+    const words = Array.from({ length: 60 }, (_, n) => ((n * 7919 + 13) % 9973).toString(36)).join(" ");
+    const own = [words, Buffer.from(words).toString("hex"), Array.from({ length: 40 }, (_, n) => `${(n * 7919) % 97} w ${n % 5} 0 5 5 re f`).join(" ")] as const;
+    for (const [isDrawn, [text, numbers, steps]] of [[true, known], [false, own]] as const) {
+      for (const [where, drawing, closings] of [
+        ["in a text", `BT /F1 12 Tf (${text}) Tj ET`, "%)\nET\nQ"],
+        ["in a text in a text", `BT /F1 12 Tf (one (${text})) Tj ET`, "%)\n%)\nET\nQ"],
+        ["in a list of texts", `BT /F1 12 Tf [(a) 10 (${text})] TJ ET`, "%)\n]\nET\nQ"],
+        ["in a text of numbers", `BT /F1 12 Tf <${numbers}> Tj ET`, ">\nET\nQ"],
+        ["in a text, in a part", `/Span <</MCID 0>> BDC BT /F1 12 Tf (${text}) Tj ET EMC`, "%)\nET\nEMC\nQ"],
+        ["between its steps", steps, "Q"],
+      ] as const) {
+        const what = `${where}, ${isDrawn ? "known letters" : "letters of its own"}`;
+        const piece = cutOff(`${OPEN} ${drawing}`, isDrawn ? constants.Z_FIXED : undefined);
+        expect((piece[2]! >> 1) & 3, `${what}: how it is packed`).toBe(isDrawn ? 1 : 2);
+        const pdf = await drawnPdf(await packed(piece, { Filter: "FlateDecode" }));
+        const sealed = await stamped(pdf);
+        const all = await piecesOf(sealed);
+        expect([all.length, same(all[1]!, (await piecesOf(pdf))[0]!), stepsOf(all[2]!)], what).toEqual([5, true, closings]);
+        const [[before], [page]] = [await asShown(pdf), await asShown(sealed)];
+        const place = cornerOf("bottom-right", [612, 792], 36, 72);
+        if (isDrawn) expectQrBehind(before!, page!, place, URL_OF_IT, what);
+        else expectQr(page!, place, URL_OF_IT, what);
+      }
+    }
   });
 
   it("what is read of a document's drawings counts together, over all the pages that are sealed", async () => {
@@ -504,7 +544,7 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     }
     expect(read("[".repeat(100) + "]".repeat(100))).toEqual({ stray: [[]], closings: "" });
     for (const many of [101, 5_000]) expect(() => read("[".repeat(many) + "]".repeat(many)), `${many} lists in each other`).toThrow();
-    expect(read("(".repeat(1_000)).closings).toBe(`\n${")".repeat(1_000)}\n`);
+    expect(read("(".repeat(1_000)).closings).toBe(`\n${"%)\n".repeat(1_000)}`);
     for (const drawing of ["(".repeat(1_001), `${"q ".repeat(1_000)}(a`]) expect(() => read(drawing), "more left open than any real one").toThrow();
   });
 });
