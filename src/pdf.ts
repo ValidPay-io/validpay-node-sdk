@@ -355,6 +355,8 @@ export async function stampQrs(pdf: Uint8Array, all: EmbedQrOptions[]): Promise<
   // What is read of its pages' drawings counts together.
   const toRead = aDocumentToRead();
   for (const [n, opts] of all.entries()) {
+    // Between two pages others get their turn: a page takes some 30 ms.
+    if (n > 0) await new Promise((resolve) => setTimeout(resolve, 0));
     const pageIndex = (opts.placement.page ?? 1) - 1;
     if (!pages[pageIndex]) {
       throw new ValidPayError(
