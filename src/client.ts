@@ -63,6 +63,8 @@ type Method = "GET" | "POST" | "PATCH";
 interface RequestOpts {
   body?: unknown;
   auth: boolean;
+  /** Wait for the answer at least so long, whatever the client's own limit is. */
+  timeoutMs?: number;
 }
 
 let legacySealDeprecationEmitted = false;
@@ -900,7 +902,7 @@ export class ValidPayClient {
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeout);
+    const timer = setTimeout(() => controller.abort(), Math.max(this.timeout, opts.timeoutMs ?? 0));
 
     let response: Response;
     let text: string;

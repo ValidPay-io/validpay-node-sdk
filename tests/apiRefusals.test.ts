@@ -261,19 +261,6 @@ describe("sealDocument (reserve -> commit) refusals", () => {
     expect(err.details).toMatchObject({ reservation_still_held: false });
   });
 
-  it("409 commit_in_progress: typed, with the API's 'wait, then check your documents'", async () => {
-    const { client, commits } = sealClient(reserved, () =>
-      jsonResponse(409, {
-        error: "commit_in_progress",
-        message: "This document is being sealed by another request. Wait a moment, then check your documents.",
-      }),
-    );
-    const err = await caught(client.sealDocument({ file: await blankPdf(), documentType: "invoice" }));
-    expect(err.code).toBe("commit_in_progress");
-    expect(err.message).toContain("Wait a moment, then check your documents.");
-    expect(commits()).toBe(1);
-  });
-
   it("429 on reserve carries retryAfter through", async () => {
     const { client } = sealClient(
       () =>

@@ -41,9 +41,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   last payment didn't go through"), and `err.code` / `err.status` /
   `err.details` are the API's. New codes documented in the README:
   `verified_account_required`, `email_not_confirmed`, `payment_overdue`,
-  `api_key_expired`, `insufficient_scope`, `commit_in_progress`,
-  `deposit_mismatch`. The README no longer lists `unauthorized` (the kit
-  throws `missing_api_key` / `invalid_api_key`).
+  `api_key_expired`, `insufficient_scope`, `deposit_mismatch`. The README no
+  longer lists `unauthorized` (the kit throws `missing_api_key` /
+  `invalid_api_key`).
 - A 429 carries `err.retryAfter`, the seconds the API asks you to wait.
 - `verifyIntent()` on an End-Cell document reports `railBinding`:
   `"content_bound"` or `"custody_only"`, so an answer without the rail's
@@ -52,6 +52,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   call's limit covers the answer body.
 - `sealDocument()`: after `deposit_mismatch` the error no longer says the
   reservation can be retried.
+- **`sealDocument()` registers a document once, also when an answer is lost.**
+  A commit whose end nobody has told is sent again, the same bytes under the
+  same id, after 2, 4, 8 ... seconds, until the API says how it ended. Without
+  an answer for some minutes it throws `seal_not_confirmed`
+  (`details.may_be_registered`): look for the id among your documents before you
+  seal the file again. A commit may take two minutes, whatever `timeout` says.
 - README and package description rewritten in ValidPay's approved words
   (End-Cell, "the key is split three ways", tamper-evident; a scan shows what
   was sealed for a person to compare, it does not prove the paper). Every
@@ -223,9 +229,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   as `?`). A PDF that no QR can be drawn on is refused before an identity is
   reserved.
   Commit failures carry `details.reservation_id` / `details.qr_mac` (the
-  draft stays held server-side, 24 h TTL, fail-closed); network-shaped commit
-  failures are retried once automatically, and a retry answered
-  `already_committed` (lost response) is recovered as success.
+  draft stays held server-side, 24 h TTL, fail-closed).
 - `readPdfPageSizes(pdf)`: each page's width and height in points, as a viewer
   shows it (cropped, rotated, in its own unit), on the same lazy
   `pdf-lib` loader as `embedQr`; used to convert the canonical placement to

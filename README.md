@@ -104,10 +104,16 @@ await writeFile("invoice-1001-sealed.pdf", result.sealedPdf); // distribute THIS
 // result.verificationUrl  — key-free verify URL from the API response
 ```
 
-If the commit step fails, the reservation stays held server-side (24 h TTL,
+If the commit step is refused, the reservation stays held server-side (24 h TTL,
 fail-closed — the id verifies as `not_found` until committed) and the error's
-`details` carry `reservation_id` + `qr_mac`. Network-shaped commit failures
-are retried once automatically.
+`details` carry `reservation_id` + `qr_mac`.
+
+If the answer to the commit is lost, the document may be registered already.
+`sealDocument` then sends the same commit again, under the same id, until
+ValidPay says how it ended, so one call never registers a document twice. If
+nobody says so within some minutes, it throws `seal_not_confirmed`: look for the
+id in `details.reservation_id` among your documents before you seal the file
+again.
 
 #### Smart placement — `placement: "auto"`
 
@@ -257,7 +263,7 @@ The page's size is its size as a viewer shows it: `readPdfPageSizes(pdf)` (it us
 | --------- | ------------------- | --------------------------- | ------------------------------------------- |
 | `apiKey`  | `string` (required) | —                           | Your ValidPay issuer API key.               |
 | `baseUrl` | `string`            | `"https://api.validpay.com"` | Override for staging setups.                |
-| `timeout` | `number`            | `30000`                     | Request timeout (ms).                       |
+| `timeout` | `number`            | `30000`                     | Request timeout (ms). The commit of `sealDocument` gets at least 120000. |
 | `fetch`   | `typeof fetch`      | global `fetch`              | Inject a custom fetch (useful for testing). |
 
 ### Sealing
@@ -438,7 +444,7 @@ All SDK errors throw `ValidPayError` with a stable `code`. When the API refused 
 | `document_limit_reached`        | API returned 402: the month's document limit is used (`details.upgrade_url`). |
 | `payment_overdue`               | API returned 402: sealing is paused until the last payment goes through; sealed documents still verify. |
 | `rate_limited`                  | API returned 429; `err.retryAfter` is the number of seconds to wait. |
-| `commit_in_progress`            | `sealDocument`: another request is sealing this reservation; wait, then check your documents. |
+| `seal_not_confirmed`            | `sealDocument`: nobody said how the seal ended, so the document may be registered (`details.may_be_registered`). Look for `details.reservation_id` among your documents before you seal the file again. |
 | `deposit_mismatch`              | `sealDocument`: this reservation can no longer be committed; start a new seal. |
 | `invalid_response`              | API returned 2xx but response shape was unexpected.           |
 | `invalid_payload`               | Decrypted bytes were not valid JSON.                          |
