@@ -499,6 +499,19 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
         else expectQr(page!, place, URL_OF_IT, what);
       }
     }
+    // It goes on with what the piece before it began: pdf.js leaves it out, and that has to end all the same.
+    for (const [began, drawing, closings] of [
+      ["[(a) -20 ", `(${own[0]})] TJ ET`, "%)\n]\nET\nQ"],
+      ["(a ", `(${own[0]})) Tj ET`, "%)\n%)\nET\nQ"],
+    ] as const) {
+      const piece = cutOff(drawing);
+      expect((piece[2]! >> 1) & 3, `behind ${began}: how it is packed`).toBe(2);
+      const sealed = await stamped(await drawnPdf(`${OPEN} BT /F1 12 Tf ${began}`, await packed(piece, { Filter: "FlateDecode" })));
+      const all = await piecesOf(sealed);
+      expect([all.length, stepsOf(all[3]!)], `behind ${began}`).toEqual([6, closings]);
+      const [page] = await asShown(sealed);
+      expectQr(page!, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, `behind ${began}`);
+    }
   });
 
   it("what is read of a document's drawings counts together, over all the pages that are sealed", async () => {
