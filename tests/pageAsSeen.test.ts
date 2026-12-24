@@ -429,6 +429,8 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       ["a way nobody knows", OPEN, { Filter: "Nothing" }],
       ["kept in a file of its own", OPEN, { F: "other.txt" }],
       ["damaged", Buffer.from("no such thing"), { Filter: "FlateDecode" }],
+      ["a single byte", Buffer.of(0x78), { Filter: "FlateDecode" }],
+      ["its two first bytes alone", Buffer.of(0x78, 0x9c), { Filter: "FlateDecode" }],
       ["with a predictor", deflateSync(rows), { Filter: "FlateDecode", DecodeParms: { Predictor: 12, Columns: 8 } }],
       ["the same, by its short name", deflateSync(rows), { Filter: "FlateDecode", DP: { Predictor: 12, Columns: 8 } }],
       ["packed twice", deflateSync(zipped), { Filter: ["FlateDecode", "FlateDecode"] }],
@@ -697,7 +699,7 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
   it("pages that share their drawing: the QR is on the page asked for, and on no other", async () => {
     const doc = await PDFDocument.create();
     const { context } = doc;
-    const [a, b] = ["0.5 g 100 100 50 50 re f", "0 g 200 300 20 20 re f"].map((steps) => context.register(context.flateStream(steps)));
+    const [a, b] = ["0.5 g 100 100 50 50 re f\n", "0 g 200 300 20 20 re f\n"].map((steps) => context.register(context.flateStream(steps)));
     const list = context.register(context.obj([a!, b!]));
     // One list for two pages, one piece for two, and two lists of the same pieces.
     for (const contents of [list, list, a!, a!, context.obj([a!, b!]), context.obj([a!, b!])]) doc.addPage([612, 792]).node.set(PDFName.of("Contents"), contents);
@@ -737,6 +739,13 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       await expect(client.sealDocument({ file, documentType: "invoice", ...more })).rejects.toThrow("off the page");
       expect(asked).toEqual([]);
     }
+    // "auto" has no corner to choose on a page without an end, and embedQr by itself has none to draw in.
+    for (const placement of ["auto", { mode: "auto", qrWidthPt: 72 }] as const) {
+      const { client, asked } = api();
+      await expect(client.sealDocument({ file: endless, documentType: "invoice", placement })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("must be positive finite points") });
+      expect(asked).toEqual([]);
+    }
+    await expect(stamped(endless)).rejects.toThrow("off the page");
   });
 
   it("a place that is no number, and numbers that \"auto\" cannot work with, are refused before anything is reserved", async () => {
@@ -745,9 +754,11 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       [{ x: 36, width: 72 }, "off the page"],
       [{ x: 3, y: 3, width: 3, units: "cm" }, "placement.units must be one of"],
       [{ x: 36, y: 36, width: 72, anchor: "center" }, "placement.anchor must be one of"],
-      [{ x: 36, y: 36, width: 72, page: 1.5 }, "placement.page 1.5 is out of range"],
-      [{ x: 36, y: 36, width: 72, page: "1" }, 'placement.page "1" is out of range'],
-      [{ mode: "auto", page: "1" }, 'placement.page "1" is out of range'],
+      [{ x: 36, y: 36, width: 72, page: 1.5 }, "placement.page must be a positive integer"],
+      [{ x: 36, y: 36, width: 72, page: 0 }, "placement.page must be a positive integer"],
+      [{ x: 36, y: 36, width: 72, page: "1" }, "placement.page must be a positive integer"],
+      [{ mode: "auto", page: "1" }, "placement.page must be a positive integer"],
+      [{ mode: "auto", page: 2 }, "placement.page 2 is out of range (document has 1 page(s))"],
       [{ x: 36, y: 36, width: 0.3 }, "placement.width must be between 1 and 2000 pt"],
       [{ x: 0.1, y: 0.1, width: 0.01, units: "in" }, "placement.width must be between 1 and 2000 pt"],
       [{ mode: "auto", preferredAnchor: "center" }, "preferredAnchor must be one of"],
@@ -836,6 +847,12 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     expect(asked).toEqual([]);
     for (const width of [1, 2000]) {
       await client.sealDocument({ file, documentType: "invoice", placement: { x: 36, y: 36, width } });
+      expect(committed().qr_placement.width).toBe(width);
+    }
+    // "auto" stays within that by itself, whatever it is allowed: on a free page, and on one that has no free place.
+    const full = Buffer.from(pdfOf([sheet("a plain Letter page")], ["0 g 0 0 306 396 re f 306 0 306 396 re f 0 396 306 396 re f 306 396 306 396 re f"]));
+    for (const [page, more, width] of [[file, { maxWidthPt: 2_900 }, 2000], [full, { minWidthPt: 0.3 }, 1]] as const) {
+      await client.sealDocument({ file: page, documentType: "invoice", placement: { mode: "auto", ...more } });
       expect(committed().qr_placement.width).toBe(width);
     }
   });

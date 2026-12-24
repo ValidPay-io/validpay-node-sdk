@@ -35,7 +35,8 @@ async function page(says = RGB, turn = 0, inAForm = false): Promise<Uint8Array> 
   const Pic = context.register(context.stream(randomBytes(SIDE * SIDE * 3), { Type: "XObject", Subtype: "Image", ...says }));
   const drawn = (name: PDFName) => [pushGraphicsState(), concatTransformationMatrix(100, 0, 0, 50, 400, 60), drawObject(name), popGraphicsState()];
   if (inAForm) {
-    const form = context.formXObject(drawn(PDFName.of("Pic")), { BBox: [0, 0, 612, 792], Resources: { XObject: { Pic } } });
+    // (Some programs write how large a form is as if it were a picture.)
+    const form = context.formXObject(drawn(PDFName.of("Pic")), { BBox: [0, 0, 612, 792], Width: 612, Height: 792, Resources: { XObject: { Pic } } });
     one.pushOperators(drawObject(one.node.newXObject("Form", context.register(form))));
   } else {
     one.pushOperators(...drawn(one.node.newXObject("Pic", Pic)));

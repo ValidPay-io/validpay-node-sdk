@@ -1,7 +1,7 @@
 /**
  * A PDF page's own drawing can leave something open; what is drawn on the page next
  * then lands elsewhere, in another size, or nowhere (leftOpen.ts says why). So the page
- * is made to close it before the QR is drawn, as on ValidPay's website and in its API.
+ * is made to close it before the QR is drawn.
  *
  * pdf-lib is handed in, not imported: it is an optional peer dependency.
  */

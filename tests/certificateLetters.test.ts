@@ -56,6 +56,12 @@ describe("a certificate in letters that its font does not have", () => {
   });
 });
 
+it("the address of the verify page in other letters stops no certificate", async () => {
+  const verificationUrl = "https://\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430.example/v/x";
+  const { pdf } = await buildCertificatePdf({ intentId: ID, key: "k", verifyUrl: `${verificationUrl}#k`, verificationUrl, fileName: "a.docx", documentType: "offer" });
+  expect(await writtenOn(pdf)).toContain("Verify: https://????????.example/v/x");
+});
+
 describe("what the certificate prints never reads as something else", () => {
   const helvetica = async () => (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
 
