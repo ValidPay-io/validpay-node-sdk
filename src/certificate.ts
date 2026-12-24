@@ -117,24 +117,29 @@ function wrapText(text: string, font: PdfFont, size: number, maxWidth: number): 
   return out;
 }
 
-/** Letters that Unicode does not take apart, and the plain ones they are read as. */
-const PLAIN: Record<string, string> = { Ł: "L", ł: "l", Đ: "D", đ: "d", ı: "i" };
+/** Letters that are no plain one with a mark, and the plain ones they are read as. */
+const PLAIN: Record<string, string> = { Ł: "L", ł: "l", Đ: "D", đ: "d", ı: "i", ﬀ: "ff", ﬁ: "fi", ﬂ: "fl", ﬃ: "ffi", ﬄ: "ffl" };
 
 /**
  * `text` in the letters that the certificate's font has, those of Western Europe. pdf-lib refuses every other one,
  * and with it the seal: a Word file with a Romanian or a Greek name could not be sealed. A letter that the font lacks
- * loses its marks (ț becomes t); one that it does not have then either becomes "?". The sealed record keeps the text
- * as it was given.
+ * loses its marks (ț becomes t). Whatever else it lacks becomes "?", which a person sees, and never a part of what it
+ * was: one third is not "13", "≠" is not "=", and a word that is struck out does not read as if it stood. The sealed
+ * record keeps the text as it was given.
  */
 export function inItsLetters(text: string, font: PdfFont): string {
   const known = new Set(font.getCharacterSet());
   const has = (letter: string): boolean => known.has(letter.codePointAt(0)!);
-  return Array.from(text.normalize("NFC"), (letter) => {
+  // First without the signs that nobody sees, and without the marks behind a letter, but for a stroke through it.
+  const seen = text.replace(/\p{DI}/gu, "").normalize("NFC").replace(/(\p{L})[^\P{M}\u0334-\u0338\u20D0-\u20FF]+/gu, "$1");
+  return Array.from(seen, (letter) => {
     if (has(letter)) return letter;
     if (/\s/.test(letter)) return " ";
-    if (/[\p{M}\p{C}]/u.test(letter)) return ""; // a mark by itself, or a sign that nobody sees
-    if (/\p{Pd}/u.test(letter)) return "-";
-    return PLAIN[letter] ?? (Array.from(letter.normalize("NFKD")).filter(has).join("") || "?");
+    if (/[\p{Cc}\p{Cs}]/u.test(letter)) return ""; // a control sign, or half of a sign
+    if (/[\p{Pd}\u2212]/u.test(letter)) return "-"; // a dash, or the minus of mathematics
+    if (PLAIN[letter]) return PLAIN[letter];
+    const plain = /\p{L}/u.test(letter) ? letter.normalize("NFD").charAt(0) : "?";
+    return has(plain) ? plain : "?";
   }).join("");
 }
 
