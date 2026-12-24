@@ -97,16 +97,21 @@ await writeFile("invoice-1001-sealed.pdf", result.sealedPdf); // distribute THIS
 // result.verificationUrl  — key-free verify URL from the API response
 ```
 
-If the commit step is refused, the reservation stays held server-side (24 h TTL,
-fail-closed — the id verifies as `not_found` until committed) and the error's
-`details` carry `reservation_id` + `qr_mac`.
+If the commit step is refused, nothing is registered. The error's `details` carry
+`reservation_id` + `qr_mac`, and `reservation_still_held` says whether the
+reservation is still held server-side (24 h TTL, fail-closed — the id verifies as
+`not_found` until committed).
 
 If the answer to the commit is lost, the document may be registered already.
 `sealDocument` then sends the same commit again, under the same id, until
 ValidPay says how it ended, so one call never registers a document twice. If
-nobody says so within some minutes, it throws `seal_not_confirmed`: look for the
-id in `details.reservation_id` among your documents before you seal the file
-again.
+nobody says so within some minutes, it throws `seal_not_confirmed`. Wait five
+minutes then, and ask for the id in `details.reservation_id` with `getIntent()`
+(the key needs `intent:read`):
+
+- `not_found`: nothing was registered. Seal the file again.
+- It is there: the document is registered, but its sealed copy was never handed to
+  you. Revoke it with `revokeIntent()`, then seal the file again.
 
 #### Smart placement — `placement: "auto"`
 
@@ -116,6 +121,10 @@ LOCALLY via the optional peer `pdfjs-dist` (`npm i pdfjs-dist`) — the page
 never leaves your process — and runs the shared smart-place contract:
 preferred corner first (default bottom-right, 18 pt margin, 8 pt clearance),
 then the other corners, then bottom/top center.
+
+A page that is one picture (a scan, a photo) counts as empty: there the QR goes
+into the preferred corner, whatever the picture shows in it. Look at such a page
+before you hand it out.
 
 Sizing is **logo-aware and grow-to-fit** (each document is different): the QR
 grows to at least the branded-logo target for *this* document's verify URL —
@@ -466,7 +475,7 @@ All SDK errors throw `ValidPayError` with a stable `code`:
 | `invalid_role`                  | Role not present in the disclosure policy.                    |
 | `missing_fragment`              | API did not return a key fragment for a split-key intent.     |
 | `network_error`                 | `fetch` itself rejected (DNS, TCP, abort, etc.).              |
-| `seal_not_confirmed`            | `sealDocument`: nobody said how the seal ended, so the document may be registered (`details.may_be_registered`). Look for `details.reservation_id` among your documents before you seal the file again. |
+| `seal_not_confirmed`            | `sealDocument`: nobody said how the seal ended, so the document may be registered (`details.may_be_registered`). What to do then stands under `sealDocument` above. |
 | `http_error`                    | API returned non-2xx with no machine-readable error.          |
 | `not_found`                     | API returned 404 (e.g. unknown retrieval ID).                 |
 | `unauthorized`                  | API returned 401 (invalid or missing API key).                |
@@ -553,7 +562,7 @@ All authenticated responses carry three standard headers — read them to pace y
 | `X-RateLimit-Remaining` | Requests left in the current window.                                   |
 | `X-RateLimit-Reset`     | UNIX timestamp (seconds) when the window resets.                       |
 
-On 429 you'll also see `Retry-After` (seconds) — the SDK doesn't auto-retry; honour it from your caller.
+On 429 you'll also see `Retry-After` (seconds) — the SDK doesn't auto-retry, except a commit of `sealDocument` whose answer was lost; honour it from your caller.
 
 ## Blob format
 
