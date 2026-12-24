@@ -92,42 +92,28 @@ async function loadPdfLib() {
   }
 }
 
-/** Break `text` into lines no wider than `maxWidth` at `size` (word wrap; a
- *  single over-long token is hard-split so it can never overflow). */
+/** Break `text` at its spaces into lines no wider than `maxWidth` at `size`. A word that is wider goes on
+ *  in the next line, wherever it stands: beside the column is the QR. */
 function wrapText(text: string, font: PdfFont, size: number, maxWidth: number): string[] {
+  const fits = (line: string): boolean => font.widthOfTextAtSize(line, size) <= maxWidth;
   const out: string[] = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const words = rawLine.split(/\s+/).filter(Boolean);
-    if (words.length === 0) {
-      out.push("");
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (fits(line ? `${line} ${word}` : word)) {
+      line = line ? `${line} ${word}` : word;
       continue;
     }
-    let line = "";
-    for (const word of words) {
-      const candidate = line ? `${line} ${word}` : word;
-      if (font.widthOfTextAtSize(candidate, size) <= maxWidth || line === "") {
-        // Hard-split a single word that alone exceeds the width.
-        if (line === "" && font.widthOfTextAtSize(word, size) > maxWidth) {
-          let chunk = "";
-          for (const ch of word) {
-            if (font.widthOfTextAtSize(chunk + ch, size) > maxWidth && chunk) {
-              out.push(chunk);
-              chunk = ch;
-            } else {
-              chunk += ch;
-            }
-          }
-          line = chunk;
-        } else {
-          line = candidate;
-        }
-      } else {
-        out.push(line);
-        line = word;
-      }
-    }
     if (line) out.push(line);
+    line = "";
+    for (const letter of word) {
+      if (line && !fits(line + letter)) {
+        out.push(line);
+        line = "";
+      }
+      line += letter;
+    }
   }
+  if (line) out.push(line);
   return out;
 }
 
@@ -140,7 +126,7 @@ const PLAIN: Record<string, string> = { Ł: "L", ł: "l", Đ: "D", đ: "d", ı: 
  * loses its marks (ț becomes t); one that it does not have then either becomes "?". The sealed record keeps the text
  * as it was given.
  */
-function inItsLetters(text: string, font: PdfFont): string {
+export function inItsLetters(text: string, font: PdfFont): string {
   const known = new Set(font.getCharacterSet());
   const has = (letter: string): boolean => known.has(letter.codePointAt(0)!);
   return Array.from(text.normalize("NFC"), (letter) => {
