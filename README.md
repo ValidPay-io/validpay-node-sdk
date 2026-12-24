@@ -97,10 +97,16 @@ await writeFile("invoice-1001-sealed.pdf", result.sealedPdf); // distribute THIS
 // result.verificationUrl  — key-free verify URL from the API response
 ```
 
-If the commit step fails, the reservation stays held server-side (24 h TTL,
+If the commit step is refused, the reservation stays held server-side (24 h TTL,
 fail-closed — the id verifies as `not_found` until committed) and the error's
-`details` carry `reservation_id` + `qr_mac`. Network-shaped commit failures
-are retried once automatically.
+`details` carry `reservation_id` + `qr_mac`.
+
+If the answer to the commit is lost, the document may be registered already.
+`sealDocument` then sends the same commit again, under the same id, until
+ValidPay says how it ended, so one call never registers a document twice. If
+nobody says so within some minutes, it throws `seal_not_confirmed`: look for the
+id in `details.reservation_id` among your documents before you seal the file
+again.
 
 #### Smart placement — `placement: "auto"`
 
@@ -256,7 +262,7 @@ The key is generated client-side, used client-side, and transmitted client-side.
 | --------- | ------------------- | --------------------------- | ------------------------------------------- |
 | `apiKey`  | `string` (required) | —                           | Your ValidPay issuer API key.               |
 | `baseUrl` | `string`            | `"https://api.validpay.com"` | Override for staging or self-hosted setups. |
-| `timeout` | `number`            | `30000`                     | Request timeout (ms).                       |
+| `timeout` | `number`            | `30000`                     | Request timeout (ms). The commit of `sealDocument` gets at least 120000. |
 | `fetch`   | `typeof fetch`      | global `fetch`              | Inject a custom fetch (useful for testing). |
 
 ### End-Cell (recommended)
@@ -460,6 +466,7 @@ All SDK errors throw `ValidPayError` with a stable `code`:
 | `invalid_role`                  | Role not present in the disclosure policy.                    |
 | `missing_fragment`              | API did not return a key fragment for a split-key intent.     |
 | `network_error`                 | `fetch` itself rejected (DNS, TCP, abort, etc.).              |
+| `seal_not_confirmed`            | `sealDocument`: nobody said how the seal ended, so the document may be registered (`details.may_be_registered`). Look for `details.reservation_id` among your documents before you seal the file again. |
 | `http_error`                    | API returned non-2xx with no machine-readable error.          |
 | `not_found`                     | API returned 404 (e.g. unknown retrieval ID).                 |
 | `unauthorized`                  | API returned 401 (invalid or missing API key).                |

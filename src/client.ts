@@ -61,6 +61,8 @@ type Method = "GET" | "POST" | "PATCH";
 interface RequestOpts {
   body?: unknown;
   auth: boolean;
+  /** Wait for the answer at least so long, whatever the client's own limit is. */
+  timeoutMs?: number;
 }
 
 let splitKeyDeprecationEmitted = false;
@@ -922,9 +924,10 @@ export class ValidPayClient {
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeout);
+    const timer = setTimeout(() => controller.abort(), Math.max(this.timeout, opts.timeoutMs ?? 0));
 
     let response: Response;
+    let text: string;
     try {
       response = await this.fetchImpl(url, {
         method,
@@ -932,13 +935,14 @@ export class ValidPayClient {
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: controller.signal,
       });
+      // The time limit covers the answer's body too.
+      text = await response.text();
     } catch (cause) {
       throw new ValidPayError("network_error", `Request to ${url} failed`, { cause });
     } finally {
       clearTimeout(timer);
     }
 
-    const text = await response.text();
     let json: unknown = undefined;
     if (text) {
       try {

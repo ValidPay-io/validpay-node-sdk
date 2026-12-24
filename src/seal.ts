@@ -33,10 +33,12 @@
  * (stamping, encryption, commit) leaves a draft held server-side (24 h TTL,
  * fail-closed: it verifies as not_found everywhere until committed). Errors
  * thrown after the reserve carry `details.reservation_id` and
- * `details.qr_mac` so a caller can correlate/retry. Network-shaped commit
- * failures are retried ONCE automatically; a retry answered with
- * `already_committed` means our first commit actually landed and is recovered
- * as success.
+ * `details.qr_mac` so a caller can correlate/retry. A commit whose end nobody
+ * has told (its answer is lost, a gateway answers in the API's place, the API
+ * still works on it) may have registered the document: it is sent again, the
+ * same bytes under the same identity, until the API says how it ended. So one
+ * call never registers a document twice. Without an answer for some minutes:
+ * `seal_not_confirmed`.
  */
 
 import { readFile } from "node:fs/promises";
@@ -264,7 +266,7 @@ export interface SealHttp {
   request<T>(
     method: "GET" | "POST" | "PATCH",
     path: string,
-    opts: { body?: unknown; auth: boolean },
+    opts: { body?: unknown; auth: boolean; timeoutMs?: number },
   ): Promise<T>;
 }
 
@@ -289,6 +291,9 @@ const NON_RETRIABLE_COMMIT_ERRORS = new Set([
   "reservation_conflict",
   "already_committed",
   "reservation_expired",
+  // The rail already holds this draft's piece under another key: this
+  // reservation can never be committed; start a new seal.
+  "deposit_mismatch",
 ]);
 
 const clampPct = (v: number): number => Math.min(100, Math.max(0, v));
@@ -346,7 +351,8 @@ function sealError(
           err instanceof Error ? err.message : String(err),
           { cause: err },
         );
-  const stillHeld = !NON_RETRIABLE_COMMIT_ERRORS.has(base.code);
+  const isOpen = base.code === "seal_not_confirmed";
+  const stillHeld = !isOpen && !NON_RETRIABLE_COMMIT_ERRORS.has(base.code);
   const suffix = stillHeld
     ? " The reservation is still held server-side (24h TTL) — the id verifies as not_found until committed; retry the seal."
     : "";
@@ -356,39 +362,53 @@ function sealError(
       reservation_id: intentId,
       qr_mac: qrMac,
       ...(expiresAt !== undefined ? { reservation_expires_at: expiresAt } : {}),
-      reservation_still_held: stillHeld,
+      ...(isOpen ? { may_be_registered: true } : { reservation_still_held: stillHeld }),
       ...(base.details !== undefined ? { cause_details: base.details } : {}),
     },
     cause: err,
   });
 }
 
+/** A commit sends the whole sealed document and waits until it is registered: at least so long. */
+const COMMIT_TIMEOUT_MS = 120_000;
+/** For so long the same commit is sent again while nobody has said how it ended. The API holds an identity
+ *  for two minutes when a commit was cut off, so the last try comes after that. */
+const ASK_AGAIN_FOR_MS = 180_000;
+
+/** Nobody has said with this how the commit ended: it may be on its way, or done. */
+const leavesOpen = ({ code, status = 0 }: ValidPayError): boolean =>
+  code === "network_error" ||
+  code === "commit_in_progress" ||
+  code === "internal_error" ||
+  (code === "http_error" && status >= 500);
+
+/** The API has looked at this very reservation: nothing is registered under it, and nothing is on its way. */
+const isRefused = ({ code, status }: ValidPayError): boolean =>
+  NON_RETRIABLE_COMMIT_ERRORS.has(code) || code === "rail_unavailable" || status === 402;
+
 /**
- * POST the commit body with ONE automatic retry on a network-shaped failure.
- * The lost-response case (first commit landed, response never arrived) is
- * recovered as success when the retry answers `already_committed`. Shared by
- * the stamped and sidecar paths so the failure contract is identical.
+ * POST the commit, and the same one again while nobody has said how it ended,
+ * after 2, 4, 8 ... seconds. `already_committed` then is our own commit whose
+ * answer was lost: a success. Shared by the stamped and sidecar paths so the
+ * failure contract is identical.
  */
-async function commitWithRetry(
+async function commitUntilKnown(
   http: SealHttp,
   body: Record<string, unknown>,
   intentId: string,
   reserveVerificationUrl: string | undefined,
 ): Promise<RawCommitResponse> {
-  try {
-    return await http.request<RawCommitResponse>("POST", "/v1/intent/commit", {
-      body,
-      auth: true,
-    });
-  } catch (err) {
-    if (!(err instanceof ValidPayError) || err.code !== "network_error") throw err;
+  let openSince = 0;
+  for (let pause = 2_000; ; pause *= 2) {
     try {
       return await http.request<RawCommitResponse>("POST", "/v1/intent/commit", {
         body,
         auth: true,
+        timeoutMs: COMMIT_TIMEOUT_MS,
       });
-    } catch (retryErr) {
-      if (retryErr instanceof ValidPayError && retryErr.code === "already_committed") {
+    } catch (err) {
+      if (!(err instanceof ValidPayError)) throw err;
+      if (openSince && err.code === "already_committed") {
         return {
           retrieval_id: intentId,
           ...(reserveVerificationUrl !== undefined
@@ -396,7 +416,18 @@ async function commitWithRetry(
             : {}),
         };
       }
-      throw retryErr;
+      if (openSince ? isRefused(err) : !leavesOpen(err)) throw err;
+      openSince ||= Date.now();
+      if (Date.now() + pause - openSince > ASK_AGAIN_FOR_MS) {
+        const said = err.message.replace(/ Wait a moment, then check your documents\.$/, "");
+        // (Without the last answer's status: a program that repeats a call after a 5xx would register a second document.)
+        throw new ValidPayError(
+          "seal_not_confirmed",
+          `${said.replace(/\.?$/, ".")} Wait a moment, then check your documents (${intentId}).`,
+          { details: err.details, cause: err },
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, pause));
     }
   }
 }
@@ -509,7 +540,7 @@ async function sealSidecarWithHttp(
     body["metadata"] = metadata;
     if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
 
-    const data = await commitWithRetry(http, body, intentId, reserve.verification_url);
+    const data = await commitUntilKnown(http, body, intentId, reserve.verification_url);
 
     return {
       sealedPdf: Buffer.from(certificate.pdf),
@@ -864,8 +895,8 @@ export async function sealDocumentWithHttp(
     if (Object.keys(metadata).length > 0) body["metadata"] = metadata;
     if (validUntilIso !== undefined) body["valid_until"] = validUntilIso;
 
-    // ── 8. Commit — one automatic retry on network-shaped failures only ──
-    const data = await commitWithRetry(http, body, intentId, reserve.verification_url);
+    // ── 8. Commit, until it is known how it ended ─────────────────────────
+    const data = await commitUntilKnown(http, body, intentId, reserve.verification_url);
 
     // Branded-QR (Prompt 158) decision for the canonical page's stamp —
     // recomputed with the exact URL that page's QR encodes (page-tagged on
