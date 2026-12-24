@@ -279,6 +279,16 @@ describe("sealDocument — one-call reserve→stamp→encrypt→commit", () => {
     expect(body!["file_original_name"]).toBe("rent-invoice-sealed.pdf");
   });
 
+  it("cuts a long name so that the recorded one has 255 characters at most, as the API takes it, and no emoji in half", async () => {
+    const { client, commitBodies } = mockApi();
+    const dir = mkdtempSync(join(tmpdir(), "vp-sdk-seal-"));
+    for (const name of [`${"a".repeat(244)}.pdf`, `${"b".repeat(250)}.pdf`, `${"c".repeat(243)}\u{1F4C4}.pdf`]) {
+      writeFileSync(join(dir, name), await blankPdf(1));
+      await client.sealDocument({ file: join(dir, name), documentType: "invoice" });
+    }
+    expect(commitBodies().map((body) => body["file_original_name"])).toEqual(["a".repeat(244), "b".repeat(244), "c".repeat(243)].map((base) => `${base}-sealed.pdf`));
+  });
+
   it("seals NON-stampable types (Office docs, unknown bytes) via the sidecar certificate", async () => {
     // Images ARE stamped (tests/imageSeal.test.ts); non-stampable files are
     // sealed via a generated certificate (tests/sidecarSeal.test.ts) — no
