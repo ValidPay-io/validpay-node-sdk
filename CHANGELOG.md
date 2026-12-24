@@ -250,11 +250,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - `placement: "auto"` keeps off text that runs up, down or slanting across the
   page, and still uses the corners that a word across the page leaves free. It
   keeps `minWidthPt` when that is more than the mark needs.
-- An unknown corner or unit, a page that is no whole number, an empty `tenant`
-  and a verify page's address without `https://` or `http://` are refused
-  (`invalid_argument`), by `sealDocument()` before anything is reserved, and so
-  is there a QR narrower than 1 pt or wider than 2,000 pt. Until now an unknown
-  corner meant the lower right one.
+- Refused now (`invalid_argument`), by `sealDocument()` before anything is
+  reserved: an unknown corner or unit (an unknown corner meant the lower right
+  one), a page that is no whole number, a QR narrower than 1 pt or wider than
+  2,000 pt, an empty `tenant`, and a verify page's address without `https://` or
+  `http://` (no phone opens it; `buildVerifyUrl()` and `embedQr()` refuse it
+  too).
 - A QR flush with the page's edge is no longer refused for a rounding error.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates

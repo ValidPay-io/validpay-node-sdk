@@ -322,10 +322,12 @@ async function loadFileBytes(file: Uint8Array | string): Promise<Uint8Array> {
   );
 }
 
+/** The sealed file's name when the caller gives none: at most 255 characters, as the API takes it. */
 function defaultSealedName(file: Uint8Array | string): string {
   if (typeof file === "string") {
     const base = basename(file).replace(/\.[^.]+$/, "");
-    if (base.length > 0) return `${base}-sealed.pdf`;
+    // (An emoji is two characters: it is not cut in half.)
+    if (base.length > 0) return `${base.slice(0, 244).replace(/[\ud800-\udbff]$/, "")}-sealed.pdf`;
   }
   return "document-sealed.pdf";
 }
@@ -621,6 +623,10 @@ export async function sealDocumentWithHttp(
   const canonicalPage = allPages
     ? 1
     : ((autoPlacement !== null ? autoPlacement.page : manualPlacement?.page) ?? 1);
+  // (From plain JavaScript a page can come as text, "2": the API's record of the QR takes a number alone.)
+  if (!Number.isInteger(canonicalPage) || canonicalPage < 1) {
+    throw new ValidPayError("invalid_argument", "placement.page must be a positive integer (1-based page number) when given");
+  }
 
   // Page geometry up-front — also proves that the PDF parses, and that the
   // target page exists and can be drawn on, BEFORE a reservation is spent.
@@ -636,12 +642,10 @@ export async function sealDocumentWithHttp(
       { cause },
     );
   }
-  // (From plain JavaScript a page can come as text, "2": the API's record of the QR takes a number alone.)
-  if (!Number.isInteger(canonicalPage) || !pageSizes[canonicalPage - 1]) {
-    const asked = typeof canonicalPage === "string" ? `"${String(canonicalPage)}"` : canonicalPage;
+  if (!pageSizes[canonicalPage - 1]) {
     throw new ValidPayError(
       "invalid_argument",
-      `placement.page ${asked} is out of range (document has ${pageSizes.length} page(s))`,
+      `placement.page ${canonicalPage} is out of range (document has ${pageSizes.length} page(s))`,
     );
   }
 
@@ -673,8 +677,10 @@ export async function sealDocumentWithHttp(
   const preferredAnchor = autoPlacement?.preferredAnchor;
   const growMarginPt = autoPlacement?.marginPt;
   const growClearancePt = autoPlacement?.clearancePt;
-  const growMaxWidthPt = autoPlacement?.maxWidthPt ?? GROW_MAX_WIDTH_PT;
-  const growMinWidthPt = autoPlacement?.minWidthPt ?? GROW_MIN_WIDTH_PT;
+  // The API's record of the QR has its width in whole points, 1 to 2000: a size that is chosen here stays within that.
+  const growMaxWidthPt = Math.min(autoPlacement?.maxWidthPt ?? GROW_MAX_WIDTH_PT, 2000);
+  const leastWidthPt = autoPlacement?.minWidthPt ?? GROW_MIN_WIDTH_PT;
+  const growMinWidthPt = leastWidthPt > 0 && leastWidthPt < 1 ? 1 : leastWidthPt;
   let pageGeoms: PageObstacles[] | undefined;
   if (autoPlacement !== null) {
     if (growMode) {

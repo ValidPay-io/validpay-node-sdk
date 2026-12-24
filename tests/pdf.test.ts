@@ -31,6 +31,14 @@ describe("buildVerifyUrl", () => {
     expect(() => buildVerifyUrl("", "k")).toThrow(ValidPayError);
     expect(() => buildVerifyUrl("id", "")).toThrow(ValidPayError);
   });
+
+  it("refuses an address that no phone opens, and so does embedQr", async () => {
+    for (const baseUrl of ["", "verify.example.com", "ftp://verify.example.com"]) {
+      const words = "the verify page's address must begin with https:// or http://";
+      expect(() => buildVerifyUrl("id", "k", { baseUrl }), baseUrl).toThrow(words);
+      await expect(embedQr(await blankPdf(1), { retrievalId: "id", key: "k", baseUrl, placement: { x: 36, y: 36, width: 72 } }), baseUrl).rejects.toThrow(words);
+    }
+  });
 });
 
 describe("resolveQrRect", () => {

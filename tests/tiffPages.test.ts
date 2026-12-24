@@ -227,6 +227,8 @@ describe("a TIFF becomes a PDF of all its pages", { timeout: 60_000 }, () => {
       ["a channel that the file does not speak of", { ...size, is: Buffer.alloc(4800, 9), tags: { 338: null } }],
     ];
     for (const [what, one] of files) expect(await refusal(normalizeToPdf(tiffOf([page(10), one]))), what).toMatchObject(UNREADABLE);
+    // (The last three for what the file says of them, before anything is unpacked.)
+    for (const [what, one] of files.slice(-3)) expect(() => tiffPages(tiffOf([one])), what).toThrow("its further channels");
   });
 
   it.each([
@@ -682,6 +684,7 @@ describe("each page as a TIFF of its own", () => {
       ["narrower", grey(await jpeg(8, H, 1))],
       ["the last strip as high as the one before it", grey(await jpeg(W, 40, 1), await jpeg(W, 40, 1))],
       ["three channels for one", grey(full)],
+      ["three channels for one, and one of them in its first scan", grey(but(full, 0xda, 4, 1))],
       ["one channel for three", colour(shade)],
       ["in many scans, each better than the last", grey(await jpeg(W, H, 1, { progressive: true }))],
       ["12 bits", grey(but(shade, 0xc0, 4, 12))],
