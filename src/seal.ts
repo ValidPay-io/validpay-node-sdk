@@ -65,14 +65,13 @@ import {
   checkVerifyOptions,
   loadStampPeers,
   pageSizesToStamp,
-  stampQr,
+  stampQrs,
   resolveQrRect,
   resolveQrRectOnPage,
   type QrAnchor,
   type QrPlacement,
 } from "./pdf.js";
 import { decideBrandedQr, PT_PER_MM } from "./brandedQr.js";
-import { aDocumentToRead } from "./closePage.js";
 import { readInkInTime } from "./pageInk.js";
 import { captionSideByInk } from "./smartPlace.js";
 import {
@@ -836,20 +835,16 @@ export async function sealDocumentWithHttp(
 
     // ── 4. Stamp the QR into the PDF (each page's own placement; multi-page
     // all-pages seals carry the display-only `&p=` page tag per page) ─────
-    let stamped: Uint8Array = bytes;
-    const toRead = aDocumentToRead();
-    for (const page of targetPages) {
-      stamped = await stampQr(stamped, {
-        retrievalId: intentId,
-        key: shareA,
-        placement: placementFor.get(page)!,
-        baseUrl: verifyBase,
-        tenant,
-        qrMac,
-        ...(pageTagged ? { pageTag: page } : {}),
-        ...(captionSideFor.has(page) ? { captionSide: captionSideFor.get(page)! } : {}),
-      }, toRead);
-    }
+    const stamped = await stampQrs(bytes, targetPages.map((page) => ({
+      retrievalId: intentId,
+      key: shareA,
+      placement: placementFor.get(page)!,
+      baseUrl: verifyBase,
+      tenant,
+      qrMac,
+      ...(pageTagged ? { pageTag: page } : {}),
+      ...(captionSideFor.has(page) ? { captionSide: captionSideFor.get(page)! } : {}),
+    })));
 
     // ── 5. Record WHERE the authentic QR lives, in the commit contract's
     // shape: center-of-QR percentages from the page's top-left + width in

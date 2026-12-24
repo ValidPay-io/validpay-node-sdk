@@ -254,9 +254,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   stand: scanned pages take a fraction of the time and memory. It asks for
   `pdfjs-dist` 4.10.38 or newer: older ones do not count a page's own unit
   (`/UserUnit`), and the QR of such a page landed elsewhere.
-- A PDF of very many objects (a long one, or one tagged for screen readers) is
-  sealed much faster: `pdf-lib` paused after every 100 objects that it read and
-  every 50 that it wrote.
+- `allPages: true` reads and writes the document once for all its pages. Until now
+  it did so for every page anew, and a long document took minutes.
 - A long word in a certificate (a file name without spaces) goes on in the next
   line, wherever it stands, and no longer runs under the QR beside it.
 - An unknown corner or unit, a page that is no whole number, an empty `tenant`

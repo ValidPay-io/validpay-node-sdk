@@ -30,7 +30,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
-import { aDocumentToRead, closeWhatIsLeftOpen, type LeftToRead, type LibOfSteps, type PageWithSteps } from "./closePage.js";
+import { aDocumentToRead, closeWhatIsLeftOpen, type LibOfSteps, type PageWithSteps } from "./closePage.js";
 import { giveItsOwnList } from "./ownList.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
 import { QR_CAPTION, placeQrCaption, qrCaptionSize } from "./qrCaption.js";
@@ -330,68 +330,74 @@ export async function embedQr(
   pdf: Uint8Array,
   opts: EmbedQrOptions,
 ): Promise<Uint8Array> {
-  return stampQr(pdf, opts, aDocumentToRead());
+  return stampQrs(pdf, [opts]);
 }
 
-/** {@link embedQr} on one page after another of the same document: what is read of its pages' drawings counts together. */
-export async function stampQr(
-  pdf: Uint8Array,
-  opts: EmbedQrOptions,
-  toRead: LeftToRead,
-): Promise<Uint8Array> {
+/** {@link embedQr} for several pages of one document. It is read and written once for all of them: for each page
+ *  anew, 200 pages would take 200 times as long as one. */
+export async function stampQrs(pdf: Uint8Array, all: EmbedQrOptions[]): Promise<Uint8Array> {
   if (!(pdf instanceof Uint8Array) || pdf.length === 0) {
     throw new ValidPayError("invalid_argument", "pdf must be non-empty Uint8Array/Buffer bytes");
   }
-  if (!opts?.placement) {
-    throw new ValidPayError("invalid_argument", "placement is required");
-  }
-  if (!(opts.placement.width > 0)) {
-    throw new ValidPayError("invalid_argument", "placement.width must be > 0");
+  for (const opts of all) {
+    if (!opts?.placement) {
+      throw new ValidPayError("invalid_argument", "placement is required");
+    }
+    if (!(opts.placement.width > 0)) {
+      throw new ValidPayError("invalid_argument", "placement.width must be > 0");
+    }
   }
 
   const pdfLib = await loadPdfLib();
   const qrcode = await loadQrcode();
 
-  const url = buildVerifyUrl(opts.retrievalId, opts.key, {
-    ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}),
-    ...(opts.tenant !== undefined ? { tenant: opts.tenant } : {}),
-    ...(opts.qrMac !== undefined ? { qrMac: opts.qrMac } : {}),
-    ...(opts.pageTag !== undefined ? { page: opts.pageTag } : {}),
-  });
-  const q = opts.qr ?? {};
+  const urls = all.map((opts) =>
+    buildVerifyUrl(opts.retrievalId, opts.key, {
+      ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}),
+      ...(opts.tenant !== undefined ? { tenant: opts.tenant } : {}),
+      ...(opts.qrMac !== undefined ? { qrMac: opts.qrMac } : {}),
+      ...(opts.pageTag !== undefined ? { page: opts.pageTag } : {}),
+    }),
+  );
 
-  const doc = await pdfLib.PDFDocument.load(pdf, SELDOM);
+  const doc = await pdfLib.PDFDocument.load(pdf);
   const pages = doc.getPages();
-  const pageIndex = (opts.placement.page ?? 1) - 1;
-  if (!pages[pageIndex]) {
-    throw new ValidPayError(
-      "invalid_argument",
-      `placement.page ${opts.placement.page ?? 1} is out of range (document has ${pages.length} page(s))`,
-    );
-  }
-  const page = pages[pageIndex]!;
-  const seen = pageAsSeen(pdfLib, page);
-  const rect = resolveQrRectOnPage(opts.placement, seen);
+  // What is read of its pages' drawings counts together.
+  const toRead = aDocumentToRead();
+  let font: PdfLibFont | undefined;
+  for (const [n, opts] of all.entries()) {
+    const pageIndex = (opts.placement.page ?? 1) - 1;
+    if (!pages[pageIndex]) {
+      throw new ValidPayError(
+        "invalid_argument",
+        `placement.page ${opts.placement.page ?? 1} is out of range (document has ${pages.length} page(s))`,
+      );
+    }
+    const page = pages[pageIndex]!;
+    const q = opts.qr ?? {};
+    const seen = pageAsSeen(pdfLib, page);
+    const rect = resolveQrRectOnPage(opts.placement, seen);
 
-  if (rect.size < MIN_RECOMMENDED_QR_PT && !smallQrWarned) {
-    smallQrWarned = true;
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[validpay] QR is ${rect.size.toFixed(0)}pt wide — below the ~${MIN_RECOMMENDED_QR_PT}pt ` +
-        "(1in) recommended minimum; it may be hard to scan once printed.",
-    );
-  }
+    if (rect.size < MIN_RECOMMENDED_QR_PT && !smallQrWarned) {
+      smallQrWarned = true;
+      // eslint-disable-next-line no-console
+      console.warn(
+        `[validpay] QR is ${rect.size.toFixed(0)}pt wide — below the ~${MIN_RECOMMENDED_QR_PT}pt ` +
+          "(1in) recommended minimum; it may be hard to scan once printed.",
+      );
+    }
 
-  // The branded contract decides EC level + mark from payload and printed
-  // size; the mark's geometry is parsed back out of the contract's own SVG so
-  // this stays pixel-consistent with the console/website/checkbooks renderers.
-  const built = await buildBrandedQr(qrcode, url, rect.size, q);
-  giveItsOwnList(pdfLib, page);
-  closeWhatIsLeftOpen(pdfLib, page, toRead);
-  drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
-  const font = await doc.embedFont(pdfLib.StandardFonts.Helvetica);
-  drawQrCaption(page, seen, pdfLib.rgb, font, rect, q, opts.captionSide ?? "under");
-  return doc.save(SELDOM);
+    // The branded contract decides EC level + mark from payload and printed
+    // size; the mark's geometry is parsed back out of the contract's own SVG so
+    // this stays pixel-consistent with the console/website/checkbooks renderers.
+    const built = await buildBrandedQr(qrcode, urls[n]!, rect.size, q);
+    giveItsOwnList(pdfLib, page);
+    closeWhatIsLeftOpen(pdfLib, page, toRead);
+    drawQrVector(page, seen, pdfLib.rgb, rect, built, q);
+    font ??= await doc.embedFont(pdfLib.StandardFonts.Helvetica);
+    drawQrCaption(page, seen, pdfLib.rgb, font, rect, q, opts.captionSide ?? "under");
+  }
+  return doc.save();
 }
 
 /** A millionth of a point, for a sum's last digit: 26 mm flush with the top of an A4 page came out 1e-13 pt over it. */
@@ -470,7 +476,7 @@ export async function pageSizesToStamp(pdf: Uint8Array, toStamp: number | "all" 
     throw new ValidPayError("invalid_argument", "pdf must be non-empty Uint8Array/Buffer bytes");
   }
   const pdfLib = await loadPdfLib();
-  const pages = (await pdfLib.PDFDocument.load(pdf, SELDOM)).getPages();
+  const pages = (await pdfLib.PDFDocument.load(pdf)).getPages();
   const sizes = pages.map((p) => {
     const { width, height } = pageAsSeen(pdfLib, p);
     return { width, height };
@@ -716,10 +722,10 @@ type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
 interface PdfLibModule extends PageLib, LibOfSteps {
   PDFDocument: {
-    load: (bytes: Uint8Array, o: { parseSpeed: number }) => Promise<{
+    load: (bytes: Uint8Array) => Promise<{
       getPages: () => PdfLibPage[];
       embedFont: (font: string) => Promise<PdfLibFont>;
-      save: (o: { objectsPerTick: number }) => Promise<Uint8Array>;
+      save: () => Promise<Uint8Array>;
     }>;
   };
   StandardFonts: { Helvetica: string };
@@ -732,10 +738,6 @@ interface QrcodeModule {
     modules: { size: number; data: ArrayLike<number> };
   };
 }
-
-/** pdf-lib pauses after every 100 objects that it reads and every 50 that it writes, 1 to 15 ms each time. A long
- *  PDF has 100,000 of them, and is read and written for each page that gets a QR: this many are enough. */
-export const SELDOM = { parseSpeed: 1500, objectsPerTick: 1500 };
 
 /** The optional packages that draw a QR: `sealDocument` looks for them before it reserves an identity. */
 export async function loadStampPeers(): Promise<void> {

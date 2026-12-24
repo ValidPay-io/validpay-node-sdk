@@ -27,7 +27,7 @@ import {
   PT_PER_MM,
   QR_MARGIN_MODULES,
 } from "./brandedQr.js";
-import { checkAnchor, SELDOM } from "./pdf.js";
+import { checkAnchor } from "./pdf.js";
 import { ValidPayError } from "./types.js";
 
 /** Tuning knobs for auto placement — the shared contract's options. */
@@ -127,7 +127,9 @@ export async function withoutPictures(pdf: Uint8Array): Promise<Uint8Array> {
   // (What a stream says of itself is never packed.)
   if (!Buffer.from(pdf.buffer, pdf.byteOffset, pdf.byteLength).includes("/Image")) return pdf;
   const { PDFDocument, PDFName, PDFNumber, PDFRawStream } = await import("pdf-lib");
-  const doc = await PDFDocument.load(pdf, { ...SELDOM, updateMetadata: false });
+  // (Its own pace is a pause after every 100 objects that it reads and 50 that it writes, 1 to 15 ms each time: a
+  // long PDF has 20,000 of them.)
+  const doc = await PDFDocument.load(pdf, { parseSpeed: 1500, updateMetadata: false });
   const says = { Type: "XObject", Subtype: "Image", Width: 1, Height: 1, ColorSpace: "DeviceGray", BitsPerComponent: 8 };
   const dot = PDFRawStream.of(doc.context.obj(says), Uint8Array.of(0));
   for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
@@ -136,7 +138,7 @@ export async function withoutPictures(pdf: Uint8Array): Promise<Uint8Array> {
     // One that does not say its size is not drawn: it stays as it is.
     if (sides.every((side) => side instanceof PDFNumber && side.asNumber())) doc.context.assign(ref, dot);
   }
-  return doc.save({ ...SELDOM, useObjectStreams: false });
+  return doc.save({ objectsPerTick: 1500, useObjectStreams: false });
 }
 
 /** pdf.js on this PDF, for reading only. What is asked of it is where things stand, not what a picture
