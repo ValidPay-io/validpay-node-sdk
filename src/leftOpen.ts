@@ -12,9 +12,15 @@
  *  - With a `q` left open, pdf-lib's `Q` closes the page's and not its own, and the seal
  *    is drawn in the state the page left: elsewhere, in another size, or clipped away.
  *    Such a page is to get the closings it lacks, behind its own steps.
+ *  - With a layer left open (BDC), the seal belongs to it: where the layer is switched off,
+ *    the seal is not shown. And the standard allows no picture inside a text left open (BT).
+ *    Such a page is to get their ends.
  *  - A comment with no line end behind it, a (text) or a [list] that never ends take in
  *    whatever is added next, pdf-lib's `Q` first of all. Such a page is to get the end it
  *    lacks.
+ *  - A piece whose packing is cut off ends wherever the cut fell, and viewers do not agree on
+ *    how much of it they draw: all that comes out, a little less, or nothing. What such a
+ *    page gets has to be right for each of them, or do no harm there.
  *  - A `Q` with nothing to close is passed over when the page is shown (by pdf.js, by
  *    Chrome). Behind pdf-lib's `q` it has something to close: the page goes back to its
  *    beginning in the middle of its drawing, its own lines move, and the seal can move
@@ -28,8 +34,8 @@
  * written into the drawing (BI) ends, each viewer guesses in its own way; where two
  * pieces of a drawing meet without a space, one viewer reads one word and another two;
  * and a `Q` throws away what stands unused in front of it ("7 Q"), which without the `Q`
- * would go to the next step. Such a page gets closings only: one too many does no harm,
- * one taken away can.
+ * would go to the next step. Such a page gets closings only: one too many does no harm
+ * (pdf.js, Chrome, Poppler and MuPDF pass over it), one taken away can.
  *
  * Viewers show such pages without a word. With this they look as they did, and the seal
  * lands where it lands on any other page. A page that closes what it opens (nearly
@@ -39,10 +45,11 @@
  * many stays, and the seal can still land elsewhere, with the closings in another place
  * than without; a (text), a <text of numbers> or a [list] that never ends gets no end, and
  * the seal is not shown. On any page: one that ends inside such a picture, or inside a
- * <<list of names and values>>: the seal is not shown. A text object (BT) or a layer (BDC)
- * left open: it is not closed. A page that leaves more open than any real one does: it gets
- * nothing. And MuPDF and xpdf do not pass over a `Q` with nothing to close, they go back to
- * the page's beginning: with it taken out they show the page as pdf.js and Chrome do.
+ * <<list of names and values>>: the seal is not shown. One with a piece that is cut off in a
+ * text, and a next piece that goes on with that text: pdf.js leaves some such pieces out, and
+ * ends the page at the text's bracket. A page that leaves more open than any real one does:
+ * it gets nothing. And MuPDF and xpdf do not pass over a `Q` with nothing to close, they go
+ * back to the page's beginning: with it taken out they show the page as pdf.js and Chrome do.
  */
 const byte = (char: string) => char.charCodeAt(0);
 const LF = byte("\n");
@@ -66,7 +73,7 @@ const isOfNumber = (b: number) => (b >= 48 && b <= 57) || b === byte(".") || b =
 
 /** No real drawing has lists in lists in lists beyond this. */
 const DEEPEST_LIST = 100;
-/** Nor does one leave more open than this: what a page gets at its end is 2 KB at most.
+/** Nor does one leave more open than this: what a page gets at its end is 4 KB at most.
  *  (28 deep is what the standard asks a viewer to bear.) */
 const MOST_LEFT_OPEN = 1_000;
 
@@ -93,19 +100,21 @@ export function leftOpen(pieces: Uint8Array[]): { stray: number[][]; closings: s
   // Viewers put a space between two pieces, or nothing, and no line end: a comment at the
   // end of one runs on into the next.
   const starts: number[] = [];
+  const seams = new Set<number>(); // Where two of them meet without a space of their own.
   let length = 0;
   let last = SPACE;
   for (const piece of pieces) {
+    if (piece.length > 0 && KIND[last] !== 1 && KIND[piece[0]!] !== 1) seams.add(length - 1);
     starts.push(length);
     length += piece.length + 1;
-    if (piece.length === 0) continue;
-    if (KIND[last] !== 1 && KIND[piece[0]!] !== 1) understood = false;
-    last = piece[piece.length - 1]!;
+    last = piece[piece.length - 1] ?? last;
   }
   const drawing = new Uint8Array(length).fill(SPACE);
   pieces.forEach((piece, n) => drawing.set(piece, starts[n]!));
 
   let open = 0; // Each `q` that has no `Q` so far.
+  let layers = 0; // Each BDC and BMC that has no EMC so far.
+  let inText = false; // Behind a BT that has no ET so far.
   const stray: number[] = [];
   const ends: string[] = []; // What ends each text and list that has begun and not ended.
   let comment = false;
@@ -119,7 +128,10 @@ export function leftOpen(pieces: Uint8Array[]): { stray: number[][]; closings: s
   while (at < drawing.length) {
     const from = at++;
     const first = drawing[from]!;
-    if (KIND[first] === 1) continue;
+    if (KIND[first] === 1) {
+      if (seams.has(from)) understood = false; // (In the middle of a text or a comment it is no matter.)
+      continue;
+    }
     if (ends.length > DEEPEST_LIST) throw new Error("lists without an end");
     if (first === byte("%")) {
       until((b) => b === LF || b === CR);
@@ -132,8 +144,9 @@ export function leftOpen(pieces: Uint8Array[]): { stray: number[][]; closings: s
     if (first === byte("(")) {
       let depth = 1; // A text can have brackets in it.
       for (; depth > 0 && at < drawing.length; at++) {
-        if (drawing[at] === byte("\\")) at++;
-        else if (drawing[at] === byte("(")) depth++;
+        if (drawing[at] === byte("\\")) {
+          if (seams.has(++at)) understood = false; // It takes the sign behind it, and which one that is they do not agree.
+        } else if (drawing[at] === byte("(")) depth++;
         else if (drawing[at] === byte(")")) depth--;
       }
       if (depth > 0) ends.push(")".repeat(depth));
@@ -169,6 +182,9 @@ export function leftOpen(pieces: Uint8Array[]): { stray: number[][]; closings: s
         understood = false;
         for (let n = from; n < at; n++) if (drawing[n] === byte("q")) open++;
       } else if (word === "q") open++;
+      else if (word === "BDC" || word === "BMC") layers++;
+      else if (word === "EMC" && layers > 0) layers--;
+      else if (word === "BT" || word === "ET") inText = word === "BT";
       else if (word === "Q" && open > 0) open--;
       else if (word === "Q" && unused) understood = false;
       else if (word === "Q") stray.push(from);
@@ -183,10 +199,15 @@ export function leftOpen(pieces: Uint8Array[]): { stray: number[][]; closings: s
     }
   }
   // (A <<list of names and values>> may lack more than its end: a value.)
-  const missing = understood && !ends.includes(">>") ? ends.reverse().join("") : "";
-  if (open + missing.length > MOST_LEFT_OPEN) throw new Error("more left open than any real drawing leaves");
+  const missing = understood && !ends.includes(">>") ? ends.reverse() : [];
+  if (open + layers + missing.join("").length > MOST_LEFT_OPEN) throw new Error("more left open than any real drawing leaves");
+  // A ")" stands behind a "%", each on a line of its own. Where its text is open, the "%" is one more letter in it. Where
+  // it is not, the line is a comment: a viewer can have left out a piece that it cannot unpack, or read more or less of
+  // one that is cut off, and a ")" with nothing to close ends the page in pdf.js.
+  const closed = missing.map((end) => (end[0] === ")" ? "%)\n".repeat(end.length) : `${end}\n`)).join("");
+  const lacks = `${closed}${inText ? "ET\n" : ""}${"EMC\n".repeat(layers)}${"Q\n".repeat(open)}`;
   const runsOn = KIND[last] !== 1 && (isName || !understood);
-  const closings = comment || runsOn || missing || open > 0 ? `\n${missing && `${missing}\n`}${"Q\n".repeat(open)}` : "";
+  const closings = comment || runsOn || lacks ? `\n${lacks}` : "";
   const inPieces = pieces.map((): number[] => []);
   let n = 0;
   for (const place of understood ? stray : []) {
