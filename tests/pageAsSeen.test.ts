@@ -11,7 +11,7 @@
  * be noticed too; and the line under it.
  */
 import { readFileSync } from "node:fs";
-import { deflateRawSync, constants, deflateSync } from "node:zlib";
+import { constants, deflateRawSync, deflateSync, inflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFRawStream, PDFRef, StandardFonts, type PDFArray } from "pdf-lib";
 import QRCode from "qrcode";
@@ -103,8 +103,8 @@ async function asShown(bytes: Uint8Array): Promise<Shown[]> {
       else if (fn === pdfjs.OPS.endMarkedContent) parts = Math.max(0, parts - 1);
       else if (fn === pdfjs.OPS.transform) m = times(m, args as unknown as number[]);
       else if (fn === pdfjs.OPS.setFillRGBColor) dark = !/^#f/i.test(String(args[0]));
-      else if (fn === pdfjs.OPS.constructPath) {
-        // The path's own bounds: least x, least y, most x, most y.
+      else if (fn === pdfjs.OPS.constructPath && args[0] !== pdfjs.OPS.endPath) {
+        // (One that is only dropped, by an `n`, paints nothing.) The path's own bounds: least x, least y, most x, most y.
         const box = [...args].reverse().find((a) => a !== null && typeof a === "object" && (a as ArrayLike<number>).length === 4) as ArrayLike<number> | undefined;
         if (!box) return;
         const at = (x: number, y: number) => [m[0]! * x + m[2]! * y + m[4]!, m[1]! * x + m[3]! * y + m[5]!] as const;
@@ -439,7 +439,22 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     }
   });
 
-  it("a drawing that is not read here, or not known to be exact, is sealed as it is", async () => {
+  it("a drawing that came out, but may not be as it went in: a restore too many stays in it, and it gets two ends that do no harm", async () => {
+    const zipped = deflateSync(STRAY);
+    for (const [what, contents, Filter] of [
+      ["its check sum does not fit", wrongSum(zipped), "FlateDecode"],
+      ["its check sum is a byte short", zipped.subarray(0, -1), "FlateDecode"],
+      ["cut off", deflateSync(STRAY.padEnd(400)).subarray(0, -5), "FlateDecode"],
+      ["in letters only", ascii85(Buffer.from(STRAY)), "ASCII85Decode"],
+      ["nothing of it but its two first bytes", Buffer.of(0x78, 0x9c), "FlateDecode"],
+    ] as const) {
+      const pdf = await drawnPdf(await packed(contents, { Filter }));
+      const [[own], all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
+      expect([all.length, same(all[1]!, own!), stepsOf(all[2]!)], what).toEqual([5, true, "%)\nn"]);
+    }
+  });
+
+  it("a drawing that is not read here is sealed as it is", async () => {
     const zipped = deflateSync(STRAY);
     // Packed line by line, each line's first byte says how (a predictor): pdf-lib hands those bytes back as if they were steps.
     const rows = Buffer.concat((STRAY.padEnd(40).match(/.{8}/g) ?? []).map((row) => Buffer.concat([Buffer.of(0), Buffer.from(row)])));
@@ -454,15 +469,9 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       ["they name another way of packing", Buffer.concat([Buffer.of(0x79, 0x18), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
       ["they ask for a dictionary", Buffer.concat([Buffer.of(0x78, 0xbb), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
       ["a single byte", Buffer.of(0x78), { Filter: "FlateDecode" }],
-      ["its two first bytes alone", Buffer.of(0x78, 0x9c), { Filter: "FlateDecode" }],
       ["with a predictor", deflateSync(rows), { Filter: "FlateDecode", DecodeParms: { Predictor: 12, Columns: 8 } }],
       ["the same, by its short name", deflateSync(rows), { Filter: "FlateDecode", DP: { Predictor: 12, Columns: 8 } }],
       ["packed twice", deflateSync(zipped), { Filter: ["FlateDecode", "FlateDecode"] }],
-      // Read, but whether it came out as it went in is not known: a restore too many stays in it.
-      ["its check sum does not fit", wrongSum(zipped), { Filter: "FlateDecode" }],
-      ["its check sum is a byte short", zipped.subarray(0, -1), { Filter: "FlateDecode" }],
-      ["cut off", deflateSync(STRAY.padEnd(400)).subarray(0, -5), { Filter: "FlateDecode" }],
-      ["in letters only, with one", ascii85(Buffer.from(STRAY)), { Filter: "ASCII85Decode" }],
       ["17 MB of steps", OPEN.padEnd(17 * 1024 * 1024), {}],
       ["17 MB of steps in 17 KB", deflateSync(OPEN.padEnd(17 * 1024 * 1024)), { Filter: "FlateDecode" }],
       ["17 MB in 4 MB of letters", `${ascii85(Buffer.from(OPEN.padEnd(36))).slice(0, -2)}${"z".repeat((17 / 4) * 1024 * 1024)}~>`, { Filter: "ASCII85Decode" }],
@@ -486,12 +495,12 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     const own = [words, Buffer.from(words).toString("hex"), Array.from({ length: 40 }, (_, n) => `${(n * 7919) % 97} w ${n % 5} 0 5 5 re f`).join(" ")] as const;
     for (const [isDrawn, [text, numbers, steps]] of [[true, known], [false, own]] as const) {
       for (const [where, drawing, closings] of [
-        ["in a text", `BT /F1 12 Tf (${text}) Tj ET`, "%)\nET\nQ"],
-        ["in a text in a text", `BT /F1 12 Tf (one (${text})) Tj ET`, "%)\n%)\nET\nQ"],
-        ["in a list of texts", `BT /F1 12 Tf [(a) 10 (${text})] TJ ET`, "%)\n]\nET\nQ"],
-        ["in a text of numbers", `BT /F1 12 Tf <${numbers}> Tj ET`, ">\nET\nQ"],
-        ["in a text, in a part", `/Span <</MCID 0>> BDC BT /F1 12 Tf (${text}) Tj ET EMC`, "%)\nET\nEMC\nQ"],
-        ["between its steps", steps, "Q"],
+        ["in a text", `BT /F1 12 Tf (${text}) Tj ET`, "%)\n%)\nET\nn\nQ"],
+        ["in a text in a text", `BT /F1 12 Tf (one (${text})) Tj ET`, "%)\n%)\n%)\nET\nn\nQ"],
+        ["in a list of texts", `BT /F1 12 Tf [(a) 10 (${text})] TJ ET`, "%)\n%)\n]\nET\nn\nQ"],
+        ["in a text of numbers", `BT /F1 12 Tf <${numbers}> Tj ET`, "%)\n>\nET\nn\nQ"],
+        ["in a text, in a part", `/Span <</MCID 0>> BDC BT /F1 12 Tf (${text}) Tj ET EMC`, "%)\n%)\nET\nn\nEMC\nQ"],
+        ["between its steps", steps, "%)\nn\nQ"],
       ] as const) {
         const what = `${where}, ${isDrawn ? "known letters" : "letters of its own"}`;
         const piece = cutOff(`${OPEN} ${drawing}`, isDrawn ? constants.Z_FIXED : undefined);
@@ -508,8 +517,8 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     }
     // It goes on with what the piece before it began: pdf.js leaves it out, and that has to end all the same.
     for (const [began, drawing, closings] of [
-      ["[(a) -20 ", `(${own[0]})] TJ ET`, "%)\n]\nET\nQ"],
-      ["(a ", `(${own[0]})) Tj ET`, "%)\n%)\nET\nQ"],
+      ["[(a) -20 ", `(${own[0]})] TJ ET`, "%)\n%)\n]\nET\nn\nQ"],
+      ["(a ", `(${own[0]})) Tj ET`, "%)\n%)\n%)\nET\nn\nQ"],
     ] as const) {
       const piece = cutOff(drawing);
       expect((piece[2]! >> 1) & 3, `behind ${began}: how it is packed`).toBe(2);
@@ -519,6 +528,35 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       expect([all.length, stepsOf(all[3]!)], `behind ${began}`).toEqual([6, closings]);
       const [[before], [page]] = [await asShown(pdf), await asShown(sealed)];
       await expectQrBehind(before!, page!, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, `behind ${began}`);
+    }
+  });
+
+  it("a drawing that is cut off inside a letter: pdf.js makes up the rest of it, and the QR is seen", async () => {
+    // It reads two bytes behind the end, and takes them for zeros: of a letter that has not all its bits they make another one.
+    const madeUp = (piece: Uint8Array): string | undefined => {
+      const ours = inflateRawSync(piece.subarray(2), { finishFlush: constants.Z_SYNC_FLUSH }).toString("latin1");
+      try {
+        return inflateRawSync(Buffer.concat([piece.subarray(2), Buffer.alloc(2)])).toString("latin1").slice(ours.length);
+      } catch {
+        return undefined;
+      }
+    };
+    const OWN = "q 1 0 0 1 50 50 cm 0 0 10 10 re f";
+    for (const [what, letter, drawing] of [
+      ["a text begins where none is", "(", (more: string) => `${OWN} ${more}3 w 7 w 9 -3 5 5 re f 2 w Q`],
+      ["a text begins inside a text", "(", (more: string) => `${OWN} ${more}BT /F1 12 Tf (some words of it) Tj ET Q`],
+      ["a line is drawn to a place where one begins", "l", (more: string) => `${OWN} ${more}30 40 m 50 60 l S Q`],
+    ] as const) {
+      // A few steps in front of it move the bits, until a cut falls where it has to.
+      let piece: Buffer | undefined;
+      for (let n = 0; n < 60 && !piece; n++) {
+        const all = deflateSync(drawing(`${"1 w ".repeat(n % 12)}${"0 J 0 j ".repeat(Math.floor(n / 12))}`), { strategy: constants.Z_FIXED });
+        for (let length = all.length - 5; length > OWN.length + 8 && !piece; length--) if (madeUp(all.subarray(0, length)) === letter) piece = all.subarray(0, length);
+      }
+      expect(piece, `${what}: such a cut is found`).toBeDefined();
+      const pdf = await drawnPdf(await packed(piece!, { Filter: "FlateDecode" }));
+      const [[before], [page]] = [await asShown(pdf), await asShown(await stamped(pdf))];
+      await expectQrBehind(before!, page!, cornerOf("bottom-right", [612, 792], 36, 72), URL_OF_IT, what);
     }
   });
 
@@ -558,6 +596,12 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
   it("what counts as a save and as a restore, what only looks like one, and what a drawing lacks at its end", () => {
     const read = (...pieces: string[]) => leftOpen(pieces.map((piece) => Uint8Array.from(Buffer.from(piece, "latin1"))));
     for (const { name, pieces, ...left } of LEFT_OPEN.words) expect(read(...pieces), name).toEqual(left);
+    // Of a drawing that may not have come out as it went in nothing is taken out, and it gets an end for a text and one for a shape.
+    const doubted = (drawing: string) => leftOpen([Buffer.from(drawing, "latin1")], false);
+    expect([doubted("1 w Q "), doubted("q BT (a")]).toEqual([
+      { stray: [[]], closings: "\n%)\nn\n" },
+      { stray: [[]], closings: "\n%)\n%)\nET\nn\nQ\n" },
+    ]);
     expect(() => read("BI /W 9 /H 1 /BPC 8 /CS /G ID \x01\x02"), "a picture without an end").toThrow();
     // What stands where not everything was understood stays, though nothing stands unused in front of it.
     for (const pieces of [["1 w", "Q 0 0 10 10 re f\n"], ["[ w Q ] 0 d "], ["] 1 w Q "]]) {

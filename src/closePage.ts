@@ -109,15 +109,14 @@ export function closeWhatIsLeftOpen(lib: LibOfSteps, { node }: PageWithSteps, to
   let left: ReturnType<typeof leftOpen>;
   try {
     pieces = refs.map((ref) => unpacked(lib, context.lookup(ref), toRead));
-    left = leftOpen(pieces.map(({ steps }) => steps));
+    left = leftOpen(
+      pieces.map(({ steps }) => steps),
+      pieces.every(({ exact }) => exact),
+    );
   } catch {
     return; // It cannot be read here: sealed as it is.
   }
-  const { closings } = left;
-  // A `Q` is taken out when it is known to have nothing to close, and that could stand in any piece in front of it:
-  // all of them must have come out exactly.
-  const exact = pieces.every((piece) => piece.exact);
-  const stray = left.stray.map((places) => (exact ? places : []));
+  const { stray, closings } = left;
   if (!closings && stray.every((places) => places.length === 0)) return;
   const own = refs.map((ref, n) => {
     if (stray[n]!.length === 0) return ref;
