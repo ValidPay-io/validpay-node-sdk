@@ -5,7 +5,7 @@
  *
  * pdf-lib is handed in, not imported: it is an optional peer dependency.
  */
-import { inflateRawSync, inflateSync } from "node:zlib";
+import { constants, inflateRawSync, inflateSync } from "node:zlib";
 import { leftOpen } from "./leftOpen.js";
 import type { LibOfLists, PageWithList } from "./ownList.js";
 
@@ -62,7 +62,8 @@ function packingOf(lib: LibOfSteps, dict: PdfDict): string {
 }
 
 /** One piece of a page's drawing, unpacked, and whether it is known to have come out as it
- *  went in: a check sum says so, and letters have none of their own. Throws where it is packed
+ *  went in: a check sum says so, and letters have none of their own. One that is cut off, or
+ *  whose check sum is wrong, is read as far as it goes, as viewers do. Throws where it is packed
  *  in another way or with parameters (F and DP are their short names), damaged, or too large.
  *  The letters are read by pdf-lib, the packing by Node's own zlib, which looks at the check
  *  sum and stops at the size it is given. */
@@ -77,7 +78,7 @@ function unpacked(lib: LibOfSteps, piece: unknown, toRead: LeftToRead): { steps:
   if (least > left) throw new Error("a drawing too large to be read here"); // Nothing unpacked, nothing counted.
   const count = (size: number) => (toRead.bytes = Math.max(0, left - size));
   let steps = contents;
-  let exact = !letters;
+  let exact = !letters || Boolean(flate);
   if (letters) steps = lib.decodePDFRawStream(lib.PDFRawStream.of(dict.context.obj({ Filter: letters.slice(1) }), contents)).decode();
   // Counted first as the most it can be: one that turns out not to be read after all has cost as much.
   count(flate ? steps.length * FLATE_MOST : steps.length);
@@ -86,10 +87,11 @@ function unpacked(lib: LibOfSteps, piece: unknown, toRead: LeftToRead): { steps:
     try {
       steps = inflateSync(steps, { maxOutputLength: left });
     } catch (cause) {
-      if ((cause as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw cause;
-      // Is only its check sum wrong, or cut short? Viewers do not look at it, and draw what comes out without it.
-      // (One that is cut off before it is refused here too: what viewers make of that differs.)
-      steps = inflateRawSync(steps.subarray(2), { maxOutputLength: left });
+      // Viewers draw nothing of a piece that does not begin as this packing does, or asks for a dictionary.
+      const [method = 0, check = 0] = steps;
+      const begins = method % 16 === 8 && (method * 256 + check) % 31 === 0 && (check & 32) === 0;
+      if (!begins || (cause as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw cause;
+      steps = inflateRawSync(steps.subarray(2), { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: left });
       exact = false;
     }
   }

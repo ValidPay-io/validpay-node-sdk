@@ -250,7 +250,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - **PDF pages that share one content list.** The QR for one of them no longer
   comes out on the others too.
 - **PDF pages whose own content leaves something open** (a `q` with no `Q`, a
-  `Q` too many, a comment or a string that never ends). Viewers show such a page
+  `Q` too many, a comment or a string that never ends, a text or a layer that is
+  not closed), also because it is cut off. Viewers show such a page
   without a word, but the QR landed elsewhere, in another size, or nowhere. It
   now lands where it lands on any other page, and the page looks as it did. Any
   other page's own content is not touched.
