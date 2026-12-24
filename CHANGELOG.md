@@ -263,6 +263,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - `placement: "auto"` keeps off text that runs up, down or slanting across the
   page, and still uses the corners that a word across the page leaves free. It
   keeps `minWidthPt` when that is more than the mark needs.
+  Form fields that show something, signatures and stamps count as in the way
+  too (they are drawn over the page, a QR under one cannot be read), and what a
+  letterhead places by a matrix of its own counts where it stands.
 - Refused now (`invalid_argument`), by `sealDocument()` before anything is
   reserved: an unknown corner or unit (an unknown corner meant the lower right
   one), a page that is no whole number, a QR narrower than 1 pt or wider than

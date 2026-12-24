@@ -28,13 +28,19 @@
  *   - IMAGES: paintImageXObject / paintInlineImageXObject /
  *     paintJpegXObject / paintImageMaskXObject / paintSolidColorImageMask
  *     from getOperatorList — the CTM-transformed unit square's bounding
- *     box, with save/restore/transform tracked.
+ *     box, with save/restore/transform tracked, and a form's own matrix.
  *   - VECTOR PATHS: constructPath operations WHEN pdf.js exposes the
  *     path's [minX, minY, maxX, maxY] bounds in the operator arguments
  *     (it does in the builds we ship against); the bounds are
  *     CTM-transformed. Paths without exposed bounds are skipped.
+ *   - FORM FIELDS and other annotations that draw something (a signature, a
+ *     stamp, a typed note): what they draw, where they stand, and for their
+ *     text their whole rectangle. They are drawn OVER the page: a QR under a
+ *     filled field cannot be read. A field that shows nothing is no obstacle;
+ *     a filled or framed one that stands in the file without its look is (pdf.js
+ *     leaves it out, other programs draw it).
  *
- * NOT covered: annotations (links, form fields), shading patterns, and
+ * NOT covered: links' borders, shading patterns, and
  * clipped-away content (a painted-then-clipped image still counts as an
  * obstacle — conservative). Boxes covering >= 90% of the page are treated
  * as BACKGROUND (full-bleed washes, scanned-page rasters, letterheads'
@@ -70,6 +76,7 @@ export interface PdfJsPageLike {
   };
   getTextContent(): Promise<{ items: unknown[]; styles?: unknown }>;
   getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[] }>;
+  getAnnotations?(): Promise<unknown[]>;
   /** pdf.js frees what it decoded for the page (its pictures among them). */
   cleanup?(): unknown;
 }
@@ -102,6 +109,7 @@ function descentOf(styles: unknown, fontName: unknown): number {
 }
 
 const IDENTITY: readonly number[] = [1, 0, 0, 1, 0, 0];
+const NONE: unknown[] = [];
 
 /** Apply a PDF matrix [a,b,c,d,e,f] to a point. */
 function applyM(m: ArrayLike<number>, x: number, y: number): [number, number] {
@@ -182,6 +190,19 @@ function findMinMax(args: unknown): ArrayLike<number> | null {
     }
   }
   return null;
+}
+
+/** A matrix as pdf.js hands it on: six numbers, in a list of any kind. */
+function isMatrix(m: unknown): m is ArrayLike<number> {
+  return m !== null && typeof m === "object" && (m as { length?: unknown }).length === 6;
+}
+
+/** The letters of a showText hold more than blanks (they stand in a list, the gaps between them as numbers). */
+function isSeen(letters: unknown): boolean {
+  return (
+    !Array.isArray(letters) ||
+    letters.some((l: { unicode?: unknown } | number | null) => typeof l === "object" && String(l?.unicode ?? "?").trim() !== "")
+  );
 }
 
 /** The read was not done by its deadline (extractPageObstacles' `deadline`). */
@@ -349,20 +370,25 @@ export async function extractPageObstacles(
 
   // ── Images + vector paths (operator list, CTM tracked in user space) ────
   const ops = pdfjs.OPS;
-  const imageOps = new Set<number>(
-    [
-      ops["paintImageXObject"],
-      ops["paintInlineImageXObject"],
-      ops["paintJpegXObject"],
-      ops["paintImageXObjectRepeat"],
-      ops["paintImageMaskXObject"],
-      ops["paintSolidColorImageMask"],
-    ].filter((n): n is number => typeof n === "number"),
+  const numbersOf = (...names: string[]): Set<number> =>
+    new Set(names.map((name) => ops[name]).filter((n): n is number => typeof n === "number"));
+  const imageOps = numbersOf(
+    "paintImageXObject",
+    "paintInlineImageXObject",
+    "paintJpegXObject",
+    "paintImageXObjectRepeat",
+    "paintImageMaskXObject",
+    "paintSolidColorImageMask",
   );
   const opSave = ops["save"];
-  const opRestore = ops["restore"];
   const opTransform = ops["transform"];
   const opConstructPath = ops["constructPath"];
+  // pdf.js keeps the page's state before a form, and goes back to it behind
+  // the form, without a save and a restore of their own in the list.
+  const opFormBegin = ops["paintFormXObjectBegin"];
+  const backOps = numbersOf("restore", "paintFormXObjectEnd");
+  const opAnnotationBegin = ops["beginAnnotation"];
+  const opShowText = ops["showText"];
 
   // User-space rect → top-left-origin viewport pt box, through the viewport's
   // own transform like the text runs above: a page that is turned (/Rotate) or
@@ -392,27 +418,48 @@ export async function extractPageObstacles(
   const opList = await page.getOperatorList();
   let ctm: ArrayLike<number> = IDENTITY;
   const stack: Array<ArrayLike<number>> = [];
+  /** The annotation being drawn (they come last, and each begins from the
+   *  sheet's own corner): its rectangle, until its text has counted. */
+  let annotation: { rect: unknown } | null = null;
+  const moveBy = (m: unknown): void => {
+    if (isMatrix(m)) ctm = pdfjs.Util.transform(ctm, m);
+  };
   for (let i = 0; i < opList.fnArray.length; i++) {
     if (due()) await giveBack();
     const fn = opList.fnArray[i];
     const args = opList.argsArray[i];
     if (fn === undefined) continue;
+    const list: unknown[] = Array.isArray(args) ? args : NONE;
     if (fn === opSave) {
       stack.push(ctm);
-    } else if (fn === opRestore) {
+    } else if (fn === opFormBegin) {
+      stack.push(ctm);
+      moveBy(list[0]);
+    } else if (fn === opAnnotationBegin) {
+      // [its name, its rectangle, and the two matrices that place its drawing there].
+      ctm = IDENTITY;
+      moveBy(list[2]);
+      moveBy(list[3]);
+      annotation = { rect: list[1] };
+    } else if (backOps.has(fn)) {
       const prev = stack.pop();
       if (prev !== undefined) ctm = prev;
     } else if (fn === opTransform) {
-      const m = args as ArrayLike<number> | null;
-      if (m && typeof m === "object" && typeof m.length === "number") {
-        ctm = pdfjs.Util.transform(ctm, m);
-      }
+      moveBy(args);
     } else if (imageOps.has(fn)) {
       // Images paint the unit square [0,1]x[0,1] under the current CTM.
       const b = transformedBounds(ctm, 0, 0, 1, 1);
       pushUserRect(b.minX, b.minY, b.maxX, b.maxY);
+    } else if (annotation && fn === opShowText) {
+      // (pdf.js does not list its text among the page's, above.)
+      const box = isSeen(list[0]) ? findMinMax([annotation.rect]) : null;
+      if (box) {
+        pushUserRect(box[0]!, box[1]!, box[2]!, box[3]!);
+        annotation.rect = null;
+      }
     } else if (fn === opConstructPath) {
-      const mm = findMinMax(args);
+      // (The edge that an annotation is cut off at draws nothing.)
+      const mm = annotation && list[0] === ops["endPath"] ? null : findMinMax(args);
       if (mm) {
         const m0 = mm[0] ?? 0;
         const m1 = mm[1] ?? 0;
@@ -428,6 +475,14 @@ export async function extractPageObstacles(
         pushUserRect(b.minX, b.minY, b.maxX, b.maxY);
       }
     }
+  }
+
+  // Fields that stand in the file without their look: not in the list above, but other programs draw them.
+  for (const a of (await page.getAnnotations?.()) ?? []) {
+    const f = a as Partial<Record<"fieldType" | "fieldValue" | "borderColor" | "backgroundColor" | "hasAppearance" | "hidden" | "rect", unknown>>;
+    const shows = f.borderColor || f.backgroundColor || String(f.fieldValue ?? "").trim() !== "";
+    const box = (f.fieldType === "Tx" || f.fieldType === "Ch") && shows && !f.hasAppearance && !f.hidden ? findMinMax([f.rect]) : null;
+    if (box) pushUserRect(box[0]!, box[1]!, box[2]!, box[3]!);
   }
 
   return out;
