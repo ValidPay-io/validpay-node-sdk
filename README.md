@@ -102,16 +102,20 @@ If the commit step is refused, nothing is registered. The error's `details` carr
 reservation is still held server-side (24 h TTL, fail-closed — the id verifies as
 `not_found` until committed).
 
-If the answer to the commit is lost, the document may be registered already.
-`sealDocument` then sends the same commit again, under the same id, until
-ValidPay says how it ended, so one call never registers a document twice. If
-nobody says so within some minutes, it throws `seal_not_confirmed`. Wait ten
-minutes then, and ask for the id in `details.reservation_id` with `getIntent()`
-(the key needs `intent:read`):
+If nobody says how the commit ended (its answer is lost, say), the document may
+be registered already. `sealDocument` then sends the same commit again, under the
+same id, until ValidPay says how it ended, so one call never registers a document
+twice. If nobody says so within some minutes, it throws `seal_not_confirmed`. Wait
+ten minutes then, and ask for the id in `details.reservation_id` with
+`getIntent()` and **the same API key** (it needs `intent:read`):
 
 - `not_found`: nothing was registered. Seal the file again.
 - It is there: the document is registered, but its sealed copy was never handed to
   you. Revoke it with `revokeIntent()`, then seal the file again.
+
+Any other key, also one of your own account, gets `not_found` for a document that
+is registered. If the key that sealed has ended, or has no `intent:read`, look for
+the id under My Documents in your ValidPay account instead.
 
 #### Smart placement — `placement: "auto"`
 
@@ -562,7 +566,7 @@ All authenticated responses carry three standard headers — read them to pace y
 | `X-RateLimit-Remaining` | Requests left in the current window.                                   |
 | `X-RateLimit-Reset`     | UNIX timestamp (seconds) when the window resets.                       |
 
-On 429 you'll also see `Retry-After` (seconds) — the SDK doesn't auto-retry, except a commit of `sealDocument` whose answer was lost; honour it from your caller.
+On 429 you'll also see `Retry-After` (seconds) — the SDK doesn't auto-retry, except the commit of `sealDocument`; honour it from your caller.
 
 ## Blob format
 

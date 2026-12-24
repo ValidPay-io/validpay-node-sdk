@@ -890,7 +890,9 @@ export class ValidPayClient {
   }
 
   /**
-   * Fetch metadata for a single intent. Distinct from `verifyIntent` —
+   * Fetch metadata for a single intent that was sealed with this very API
+   * key: for any other, also one of the same account, the API answers
+   * `not_found`. Distinct from `verifyIntent` —
    * this endpoint never returns ciphertext or key material, so it's
    * safe to call from any service that just needs status / verification
    * counts / revocation state.
