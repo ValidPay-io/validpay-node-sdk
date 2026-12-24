@@ -54,10 +54,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   reservation can be retried.
 - **`sealDocument()` registers a document once, also when an answer is lost.**
   A commit whose end nobody has told is sent again, the same bytes under the
-  same id, after 2, 4, 8 ... seconds, until the API says how it ended. Without
-  an answer for some minutes it throws `seal_not_confirmed`
-  (`details.may_be_registered`); the README says what to do then. A commit gets
-  at least two minutes, whatever `timeout` says.
+  same id, after 2, 4, 8 ... seconds, until the API says how it ended; a 429
+  is waited out the same way. Without an answer for some minutes it throws
+  `seal_not_confirmed` (`details.may_be_registered`); the README says what to do
+  then. A commit gets at least two minutes, whatever `timeout` says.
 - `fields` that cannot be written as JSON (a BigInt, an object that holds itself)
   are refused with `invalid_argument` before anything is reserved, and so is the
   body of every other call: it used to be a `network_error`.

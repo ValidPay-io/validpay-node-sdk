@@ -275,14 +275,4 @@ describe("sealDocument (reserve -> commit) refusals", () => {
     expect(err.code).toBe("rate_limited");
     expect(err.retryAfter).toBe(1200);
   });
-
-  it("429 on commit carries retryAfter through the seal's wrapper", async () => {
-    const { client } = sealClient(reserved, () =>
-      jsonResponse(429, { error: "rate_limited", retry_after_seconds: 7 }, { "Retry-After": "7" }),
-    );
-    const err = await caught(client.sealDocument({ file: await blankPdf(), documentType: "invoice" }));
-    expect(err.code).toBe("rate_limited");
-    expect(err.retryAfter).toBe(7);
-    expect(err.details).toMatchObject({ reservation_id: INTENT_ID, reservation_still_held: true });
-  });
 });
