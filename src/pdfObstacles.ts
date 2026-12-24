@@ -229,10 +229,9 @@ export interface ObstacleReadOptions {
  * The walk over the page's text runs and drawing operators gives the thread
  * back after OBSTACLE_SLICE_MS by its clock (looked at every 256 steps) or
  * OBSTACLE_SLICE_STEPS steps, whichever comes first (a big map's operator list
- * would otherwise hold a browser tab, or a server's loop, for the whole walk:
- * Command's read of the caption strip, Dec 22). With `deadline` (a Date.now()
- * time) it stops with ObstacleReadPastDeadline at its first turn past the
- * deadline.
+ * would otherwise hold a browser tab, or a server's loop, for the whole walk).
+ * With `deadline` (a Date.now() time) it stops with ObstacleReadPastDeadline at
+ * its first turn past the deadline.
  *
  * Never throws for content it cannot interpret (that content is simply not
  * an obstacle); rejects only if pdf.js itself fails to read the page, or the
