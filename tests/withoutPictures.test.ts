@@ -65,6 +65,7 @@ describe("the placement does not have the pictures unpacked", () => {
     ["one whose dots cannot be read", 2, { ...RGB, Filter: "JPXDecode" }, 0, false],
     ["one that does not say how wide it is: it is not drawn", 1, { ...RGB, Width: undefined }, 0, false],
     ["one that is 0 wide: the same", 1, { ...RGB, Width: 0 }, 0, false],
+    ["one that does not say that it is a picture: the same", 1, { ...RGB, Subtype: undefined }, 0, false],
   ])("%s", async (_, many, says, turn, inAForm) => {
     const pdf = await page(says, turn, inAForm);
     const boxes = await inTheWay(pdf);
