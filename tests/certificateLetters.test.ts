@@ -55,6 +55,11 @@ describe("a certificate in letters that its font does not have", () => {
   });
 });
 
+it("a line end or a tab parts two words", async () => {
+  const font = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
+  expect(inItsLetters("Offer\tno.\n7\u2028of\u3000May", font)).toBe("Offer no. 7 of May");
+});
+
 it("no sign there is stops a certificate, small or as a capital", async () => {
   const font = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
   for (let from = 0; from < 0x110000; from += 0x1000) {
