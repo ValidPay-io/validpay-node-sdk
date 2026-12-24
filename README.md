@@ -105,17 +105,20 @@ reservation is still held server-side (24 h TTL, fail-closed — the id verifies
 If nobody says how the commit ended (its answer is lost, say), the document may
 be registered already. `sealDocument` then sends the same commit again, under the
 same id, until ValidPay says how it ended, so one call never registers a document
-twice. If nobody says so within some minutes, it throws `seal_not_confirmed`. Wait
-ten minutes then, and ask for the id in `details.reservation_id` with
+twice. If nobody says so within some minutes, it throws `seal_not_confirmed`, and
+`details.last_answer` is what it heard last. (`401 api_key_expired` or
+`401 invalid_api_key`: your key has ended meanwhile, and the next seal needs a new
+one.) Wait ten minutes then, and ask for the id in `details.reservation_id` with
 `getIntent()` and **the same API key** (it needs `intent:read`):
 
-- `not_found`: nothing was registered. Seal the file again.
+- The error `not_found`: nothing was registered. Seal the file again.
 - It is there: the document is registered, but its sealed copy was never handed to
-  you. Revoke it with `revokeIntent()`, then seal the file again.
+  you. Revoke it under My Documents in your ValidPay account, or with
+  `revokeIntent()` and a key that has `intent:revoke`. Then seal the file again.
 
 Any other key, also one of your own account, gets `not_found` for a document that
 is registered. If the key that sealed has ended, or has no `intent:read`, look for
-the id under My Documents in your ValidPay account instead.
+the id under My Documents instead.
 
 #### Smart placement — `placement: "auto"`
 
@@ -397,7 +400,7 @@ const fullView = await client.verifySelectiveIntent(retrievalId, key, "full");
 
 ### Audit + list (Prompt 080)
 
-When you need to reconcile your own records against ValidPay — "how many intents did I create this month, and which got scanned?" — use the audit endpoints. **Metadata only; no ciphertext, no key material.**
+When you need to reconcile your own records against ValidPay — "how many intents did I create this month, and which got scanned?" — use the audit endpoints. They show what was sealed with this very API key. **Metadata only; no ciphertext, no key material.**
 
 ```ts
 const { intents, total } = await client.listIntents({

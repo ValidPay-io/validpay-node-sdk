@@ -56,6 +56,13 @@ const KEY_ENDED = says(
   "This API key has ended. Create a new key with only the permissions it needs in the developer console.",
 );
 
+/** The API's own word for a commit that it did not begin. */
+const NO_RAIL = says(
+  502,
+  "rail_unavailable",
+  "Could not store the rail share with the KeyHalve rail; intent not created. The reservation is still held — retry the seal.",
+);
+
 /** An answer that is there at once: the seconds counted below are the kit's own. */
 const answer = (status: number, body: unknown) =>
   ({
@@ -232,29 +239,32 @@ describe("a commit whose end nobody has told", () => {
   });
 
   it.each([
-    ["never an answer", "lost", "network_error"],
-    ["the gateway has heard nothing each time", NO_SERVER, "upstream_unavailable"],
-    ["a gateway's page each time", page(502), "http_error"],
-    ["a page with a 200 each time", page(200), "invalid_response"],
-    ["always at work on it", UNDER_WAY, "commit_in_progress"],
-    ["too many requests each time", TOO_MANY, "rate_limited"],
-    ["the key has ended", KEY_ENDED, "api_key_expired"],
-  ] as [string, Answer, string][])(
+    ["never an answer", ["lost"], "network_error"],
+    ["the gateway has heard nothing each time", [NO_SERVER], "503 upstream_unavailable"],
+    ["a gateway's page each time", [page(502)], "502 http_error"],
+    ["a page with a 200 each time", [page(200)], "invalid_response"],
+    ["always at work on it", [UNDER_WAY], "409 commit_in_progress"],
+    ["too many requests each time", [TOO_MANY], "429 rate_limited"],
+    ["the key has ended", [KEY_ENDED], "401 api_key_expired"],
+    ["a lost answer, and from then on the key service is away", ["lost", NO_RAIL], "502 rail_unavailable"],
+  ] as [string, Answer[], string][])(
     "%s: after the two minutes that the API holds it the call ends, with an error of its own that names the identity",
-    async (_, one, last) => {
-      const { err, sent, ended, reserves } = await seal([one]);
+    async (_, answers, last) => {
+      const { err, sent, ended, reserves } = await seal(answers);
       expect(err).toBeInstanceOf(ValidPayError);
       expect(err!.code).toBe("seal_not_confirmed");
-      // Nothing in it asks for a second seal: not the words, and not the status or the seconds by which programs
-      // repeat a call. What was answered last stands in its cause, and only there.
-      expect(err!.message).toBe(
+      const words =
         `ValidPay did not confirm the seal, so this document may be registered already, as ${ID}. ` +
-          "Wait ten minutes, then check your documents before you seal it again.",
-      );
-      expect(err!.status).toBeUndefined();
-      expect(err!.retryAfter).toBeUndefined();
-      expect(err!.details).toEqual({ reservation_id: ID, qr_mac: QR_MAC, may_be_registered: true });
-      expect((err!.cause as ValidPayError).cause).toMatchObject({ code: last });
+        "Wait ten minutes, then check your documents before you seal it again.";
+      expect(err!.details).toEqual({ reservation_id: ID, qr_mac: QR_MAC, may_be_registered: true, last_answer: last });
+      // Nothing in it asks for a second seal: not the words, and not the status or the seconds by which programs
+      // repeat a call. Its causes do not either: what came last is only named. (Why a line broke stands there.)
+      const said: unknown[] = [];
+      for (let one: unknown = err; one instanceof Error; one = one.cause) {
+        said.push(one instanceof ValidPayError ? [one.code, one.message, one.status, one.retryAfter] : one.message);
+      }
+      const ours = ["seal_not_confirmed", words, undefined, undefined];
+      expect(said).toEqual([ours, ours, ...(last === "network_error" ? ["fetch failed: socket hang up"] : [])]);
       expect(sent).toEqual([0, 2, 6, 14, 30, 62, 126]);
       expect(ended).toBe(126);
       expect(reserves).toBe(1);
