@@ -643,10 +643,12 @@ describe("a page that is written in another way than the standard asks, and that
       doc.catalog.Pages().set(PDFName.of("Kids"), doc.context.obj([branch, third!.ref]));
     }],
     ["the whole tree does not say what it is", (doc) => doc.catalog.Pages().delete(TYPE)],
-    ["the whole tree lies in the catalog itself, and does not say it", (doc) => {
-      const tree = doc.catalog.Pages();
+    ["the whole tree lies in the catalog itself, and does not say it", (doc, all) => {
+      const [ref, tree] = [treeOf(doc), doc.catalog.Pages()];
       tree.delete(TYPE);
       doc.catalog.set(PDFName.of("Pages"), tree);
+      doc.context.delete(ref);
+      all.forEach((page) => page.node.delete(PARENT)); // Nothing can point to a tree that lies there.
     }],
   ] as Array<[string, (doc: PDFDocument, pages: PDFPage[]) => void]>) {
     it(`${name}: the QR stands on the page asked for`, async () => {
