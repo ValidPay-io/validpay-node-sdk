@@ -89,8 +89,7 @@ function unpacked(lib: LibOfSteps, piece: unknown, toRead: LeftToRead): { steps:
     } catch (cause) {
       // Viewers draw nothing of a piece that does not begin as this packing does, or asks for a dictionary.
       const [method = 0, check = 0] = steps;
-      const begins = method % 16 === 8 && (method * 256 + check) % 31 === 0 && (check & 32) === 0;
-      if (!begins || (cause as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw cause;
+      if (method % 16 !== 8 || (method * 256 + check) % 31 !== 0 || (check & 32) !== 0) throw cause;
       steps = inflateRawSync(steps.subarray(2), { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: left });
       exact = false;
     }

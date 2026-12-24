@@ -452,7 +452,7 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       // Its steps would come out, but no viewer looks for them.
       ["its first two bytes do not fit together", Buffer.concat([Buffer.of(0x78, 0x9d), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
       ["they name another way of packing", Buffer.concat([Buffer.of(0x79, 0x18), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
-      ["they ask for a dictionary", deflateSync(OPEN, { dictionary: Buffer.from("no step of it") }), { Filter: "FlateDecode" }],
+      ["they ask for a dictionary", Buffer.concat([Buffer.of(0x78, 0xbb), deflateSync(OPEN).subarray(2)]), { Filter: "FlateDecode" }],
       ["a single byte", Buffer.of(0x78), { Filter: "FlateDecode" }],
       ["its two first bytes alone", Buffer.of(0x78, 0x9c), { Filter: "FlateDecode" }],
       ["with a predictor", deflateSync(rows), { Filter: "FlateDecode", DecodeParms: { Predictor: 12, Columns: 8 } }],
