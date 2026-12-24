@@ -366,8 +366,8 @@ function sealError(
       reservation_id: intentId,
       qr_mac: qrMac,
       ...(expiresAt !== undefined ? { reservation_expires_at: expiresAt } : {}),
-      ...(isOpen ? { may_be_registered: true } : { reservation_still_held: stillHeld }),
-      ...(base.details !== undefined ? { cause_details: base.details } : {}),
+      ...(isOpen ? { may_be_registered: true, last_answer: base.details } : { reservation_still_held: stillHeld }),
+      ...(!isOpen && base.details !== undefined ? { cause_details: base.details } : {}),
     },
     cause: err,
   });
@@ -438,13 +438,14 @@ async function commitUntilKnown(
     // (Not the time of day: somebody may set that meanwhile.)
     openSince ??= performance.now();
     if (performance.now() + pause - openSince > ASK_AGAIN_FOR_MS) {
-      // (The last answer is the cause and no more. Its words may ask for a new try, and a program that repeats a call
-      // for its status, or after its seconds, would register a second document.)
+      // (The last answer goes along by its name, `401 api_key_expired`, and not as it came: its words may ask for a
+      // new try, and a program that repeats a call for its status, or after its seconds, would register a second
+      // document.)
       throw new ValidPayError(
         "seal_not_confirmed",
         `ValidPay did not confirm the seal, so this document may be registered already, as ${intentId}. ` +
           "Wait ten minutes, then check your documents before you seal it again.",
-        { cause: open },
+        { details: open.status === undefined ? open.code : `${open.status} ${open.code}`, cause: open.cause },
       );
     }
     await new Promise((resolve) => setTimeout(resolve, pause));
