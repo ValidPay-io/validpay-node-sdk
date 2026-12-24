@@ -33,6 +33,7 @@ import {
 import { aDocumentToRead, closeWhatIsLeftOpen, type LibOfSteps, type PageWithSteps } from "./closePage.js";
 import { giveItsOwnList } from "./ownList.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
+import { sayWhatTheyAre, type DocumentOfPages, type LibOfTree } from "./pageTree.js";
 import { QR_CAPTION, placeQrCaption, qrCaptionSize } from "./qrCaption.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
@@ -360,8 +361,7 @@ export async function stampQrs(pdf: Uint8Array, all: EmbedQrOptions[]): Promise<
     }),
   );
 
-  const doc = await pdfLib.PDFDocument.load(pdf);
-  const pages = doc.getPages();
+  const { doc, pages } = await pagesOf(pdfLib, pdf);
   // What is read of its pages' drawings counts together.
   const toRead = aDocumentToRead();
   let font: PdfLibFont | undefined;
@@ -478,7 +478,7 @@ export async function pageSizesToStamp(pdf: Uint8Array, toStamp: number | "all" 
     throw new ValidPayError("invalid_argument", "pdf must be non-empty Uint8Array/Buffer bytes");
   }
   const pdfLib = await loadPdfLib();
-  const pages = (await pdfLib.PDFDocument.load(pdf)).getPages();
+  const { pages } = await pagesOf(pdfLib, pdf);
   const sizes = pages.map((p) => {
     const { width, height } = pageAsSeen(pdfLib, p);
     return { width, height };
@@ -722,13 +722,15 @@ interface PdfLibFont {
 
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
-interface PdfLibModule extends PageLib, LibOfSteps {
+interface PdfLibModule extends PageLib, LibOfSteps, LibOfTree {
   PDFDocument: {
-    load: (bytes: Uint8Array) => Promise<{
-      getPages: () => PdfLibPage[];
-      embedFont: (font: string) => Promise<PdfLibFont>;
-      save: () => Promise<Uint8Array>;
-    }>;
+    load: (bytes: Uint8Array) => Promise<
+      DocumentOfPages & {
+        getPages: () => PdfLibPage[];
+        embedFont: (font: string) => Promise<PdfLibFont>;
+        save: () => Promise<Uint8Array>;
+      }
+    >;
   };
   StandardFonts: { Helvetica: string };
   rgb: PdfLibRgb;
@@ -756,6 +758,13 @@ async function loadPdfLib(): Promise<PdfLibModule> {
       "embedQr requires the optional peer dependency 'pdf-lib'. Install it: npm i pdf-lib",
     );
   }
+}
+
+/** A document with its pages, as viewers count them. */
+async function pagesOf(lib: PdfLibModule, pdf: Uint8Array) {
+  const doc = await lib.PDFDocument.load(pdf);
+  sayWhatTheyAre(lib, doc);
+  return { doc, pages: doc.getPages() };
 }
 
 async function loadQrcode(): Promise<QrcodeModule> {

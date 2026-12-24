@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { constants, deflateRawSync, deflateSync, inflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFRawStream, PDFRef, StandardFonts, type PDFArray } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFRawStream, PDFRef, StandardFonts, type PDFArray, type PDFPage } from "pdf-lib";
 import QRCode from "qrcode";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ValidPayClient } from "../src/client.js";
@@ -613,6 +613,67 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     for (const drawing of ["(".repeat(1_001), `${"q ".repeat(1_000)}(a`, "/OC /L1 BDC ".repeat(1_001)]) {
       expect(() => read(drawing), "more left open than any real one").toThrow();
     }
+  });
+});
+
+describe("a page that is written in another way than the standard asks, and that viewers show", { timeout: 60_000 }, () => {
+  const [TYPE, PARENT] = [PDFName.of("Type"), PDFName.of("Parent")];
+  const inTheList = (doc: PDFDocument, place: number, page: PDFPage) => doc.catalog.Pages().Kids().set(place, page.node);
+  const treeOf = (doc: PDFDocument) => doc.catalog.get(PDFName.of("Pages")) as PDFRef;
+  /** Three pages, each of a size of its own. */
+  const SIZES: Array<[number, number]> = [[300, 400], [310, 410], [320, 420]];
+  for (const [name, odd] of [
+    ["the first does not say that it is a page", (_, [first]) => first!.node.delete(TYPE)],
+    ["the second does not say it", (_, [, second]) => second!.node.delete(TYPE)],
+    ["the last does not say it", (_, [, , last]) => last!.node.delete(TYPE)],
+    ["none says it", (_, all) => all.forEach((page) => page.node.delete(TYPE))],
+    ["one says it in an object of its own", (doc, [, second]) => second!.node.set(TYPE, doc.context.register(PDFName.of("Page")))],
+    ["one says that it is a branch, and has no pages", (_, [, second]) => second!.node.set(TYPE, PDFName.of("Pages"))],
+    ["one lies in the list itself", (doc, [, second]) => inTheList(doc, 1, second!)],
+    ["the last lies in the list itself, and does not say that it is a page", (doc, [, , last]) => {
+      last!.node.delete(TYPE);
+      inTheList(doc, 2, last!);
+    }],
+    ["the first two hang in a branch, and none of the three says what it is", (doc, [first, second, third]) => {
+      const branch = doc.context.register(doc.context.obj({ Kids: [first!.ref, second!.ref], Count: 2, Parent: treeOf(doc) }));
+      for (const page of [first!, second!]) {
+        page.node.delete(TYPE);
+        page.node.set(PARENT, branch);
+      }
+      doc.catalog.Pages().set(PDFName.of("Kids"), doc.context.obj([branch, third!.ref]));
+    }],
+    ["the whole tree does not say what it is", (doc) => doc.catalog.Pages().delete(TYPE)],
+    ["the whole tree lies in the catalog itself, and does not say it", (doc) => {
+      const tree = doc.catalog.Pages();
+      tree.delete(TYPE);
+      doc.catalog.set(PDFName.of("Pages"), tree);
+    }],
+  ] as Array<[string, (doc: PDFDocument, pages: PDFPage[]) => void]>) {
+    it(`${name}: the QR stands on the page asked for`, async () => {
+      const doc = await PDFDocument.create();
+      odd(doc, SIZES.map((size) => doc.addPage(size)));
+      const pdf = await doc.save();
+      const sizesOf = (pages: Array<{ width: number; height: number }>) => pages.map(({ width, height }) => [width, height]);
+      expect(sizesOf(await asShown(pdf)), "as it came").toEqual(SIZES);
+      expect(sizesOf(await readPdfPageSizes(pdf))).toEqual(SIZES);
+      for (const n of [1, 2, 3]) {
+        const sealed = await stamped(pdf, n);
+        const pages = await asShown(sealed);
+        expect(sizesOf(pages), "no page more, none less").toEqual(SIZES);
+        expect(pages.map((page) => page.shapes.length > 0), `page ${n}`).toEqual([1, 2, 3].map((other) => other === n));
+        await expectQr(pages[n - 1]!, cornerOf("bottom-right", SIZES[n - 1]!, 36, 72), URL_OF_IT, `page ${n}`);
+        expect((await PDFDocument.load(sealed)).getPageCount(), "in the sealed file each is as the standard asks").toBe(3);
+      }
+      await expect(stamped(pdf, 4)).rejects.toThrow("placement.page 4 is out of range (document has 3 page(s))");
+    });
+  }
+
+  it("what is no page at all is passed over, as before", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 400]);
+    doc.catalog.Pages().set(PDFName.of("Kids"), doc.context.obj([page.ref, PDFRef.of(999), 12]));
+    const pdf = await doc.save();
+    for (const bytes of [pdf, await stamped(pdf)]) expect(await readPdfPageSizes(bytes)).toEqual([{ width: 300, height: 400 }]);
   });
 });
 

@@ -250,6 +250,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   the visible part, sideways or in another corner.
 - **PDF pages that share one content list.** The QR for one of them no longer
   comes out on the others too.
+- **PDF pages that do not say that they are pages** (no `/Type`). Viewers show
+  them, but they were passed over, and the QR landed on the page behind the one
+  asked for. They count now, as viewers count them. So does a page that is
+  written into the list of pages itself; such a file was refused.
 - **PDF pages whose own content leaves something open** (a `q` with no `Q`, a
   `Q` too many, a comment or a string that never ends, a text or a layer that is
   not closed, a shape that is never painted), also because it is cut off. Viewers
