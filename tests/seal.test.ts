@@ -289,6 +289,25 @@ describe("sealDocument — one-call reserve→stamp→encrypt→commit", () => {
     expect(commitBodies().map((body) => body["file_original_name"])).toEqual(["a".repeat(244), "b".repeat(244), "c".repeat(243)].map((base) => `${base}-sealed.pdf`));
   });
 
+  it("a name that the API would refuse, and onBehalfOf, are refused before anything is reserved, for a page and for a file that gets a certificate", async () => {
+    const [name, business] = ["fileName must be between 1 and 255 characters", "sealDocument() cannot seal a document on behalf of a business (onBehalfOf) yet. Nothing was sealed."];
+    for (const file of [await blankPdf(1), Buffer.from("PK\x03\x04 a.docx")]) {
+      for (const [more, message] of [
+        [{ fileName: "" }, name],
+        [{ fileName: "a".repeat(256) }, name],
+        [{ fileName: 7 }, name],
+        [{ onBehalfOf: { ref: "shop-1", name: "A Shop" } }, business],
+      ] as const) {
+        const { client, fetchMock } = mockApi();
+        await expect(client.sealDocument({ file, documentType: "invoice", ...more } as never), JSON.stringify(more)).rejects.toMatchObject({ code: "invalid_argument", message });
+        expect(fetchMock).not.toHaveBeenCalled();
+      }
+      const { client, commitBodies } = mockApi();
+      await client.sealDocument({ file, documentType: "invoice", fileName: "a".repeat(255), onBehalfOf: null } as never);
+      expect(commitBodies()[0]!["file_original_name"]).toBe("a".repeat(255));
+    }
+  });
+
   it("seals NON-stampable types (Office docs, unknown bytes) via the sidecar certificate", async () => {
     // Images ARE stamped (tests/imageSeal.test.ts); non-stampable files are
     // sealed via a generated certificate (tests/sidecarSeal.test.ts) — no

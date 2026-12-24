@@ -577,6 +577,13 @@ export async function sealDocumentWithHttp(
 ): Promise<SealDocumentResult> {
   // ── Local validation (nothing reserved yet — plain errors) ──────────────
   checkSeal(params);
+  if (params.fileName != null && !(params.fileName.length >= 1 && params.fileName.length <= 255)) {
+    throw new ValidPayError("invalid_argument", "fileName must be between 1 and 255 characters");
+  }
+  // (TypeScript knows no such parameter. Plain JavaScript would pass it, and the document would be sealed as the caller's own.)
+  if ((params as { onBehalfOf?: unknown }).onBehalfOf != null) {
+    throw new ValidPayError("invalid_argument", "sealDocument() cannot seal a document on behalf of a business (onBehalfOf) yet. Nothing was sealed.");
+  }
   checkVerifyOptions({
     tenant: params.tenant ?? DEFAULT_TENANT,
     baseUrl: params.verifyBaseUrl ?? DEFAULT_VERIFY_BASE_URL,
