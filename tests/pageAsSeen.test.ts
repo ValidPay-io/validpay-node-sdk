@@ -392,15 +392,22 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     return `${text}~>`;
   }
 
+  /** The same with its last byte, the last of its check sum, changed. */
+  const wrongSum = (zipped: Uint8Array) => Buffer.from(zipped.map((value, n) => (n === zipped.length - 1 ? value ^ 1 : value)));
+
   it("a drawing is read however programs usually pack it, and looks as it did", async () => {
     const zipped = deflateSync(STRAY);
+    const zippedOpen = deflateSync(OPEN);
     for (const [what, contents, said] of [
       ["not at all", STRAY, {}],
       ["as nearly every program does", zipped, { Filter: "FlateDecode" }],
       ["the same, written as a list", zipped, { Filter: ["FlateDecode"] }],
       ["the same, a line end counted in", Buffer.concat([zipped, Buffer.from("\r\n")]), { Filter: "FlateDecode" }],
       // A save never closed: only a closing goes behind these.
-      ["the same, in letters", ascii85(deflateSync(OPEN)), { Filter: ["ASCII85Decode", "FlateDecode"] }],
+      ["its check sum is a byte short", zippedOpen.subarray(0, -1), { Filter: "FlateDecode" }],
+      ["it has none", zippedOpen.subarray(0, -4), { Filter: "FlateDecode" }],
+      ["it does not fit", wrongSum(zippedOpen), { Filter: "FlateDecode" }],
+      ["in letters", ascii85(zippedOpen), { Filter: ["ASCII85Decode", "FlateDecode"] }],
       ["in letters only", ascii85(Buffer.from(OPEN)), { Filter: "ASCII85Decode" }],
       ["in the digits 0 to F", `${Buffer.from(OPEN).toString("hex")}>`, { Filter: "ASCIIHexDecode" }],
     ] as const) {
@@ -420,11 +427,12 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       ["a way nobody knows", OPEN, { Filter: "Nothing" }],
       ["kept in a file of its own", OPEN, { F: "other.txt" }],
       ["damaged", Buffer.from("no such thing"), { Filter: "FlateDecode" }],
-      ["its check sum does not fit", Buffer.from(zipped.map((value, n) => (n === zipped.length - 1 ? value ^ 1 : value))), { Filter: "FlateDecode" }],
       ["with a predictor", deflateSync(rows), { Filter: "FlateDecode", DecodeParms: { Predictor: 12, Columns: 8 } }],
       ["the same, by its short name", deflateSync(rows), { Filter: "FlateDecode", DP: { Predictor: 12, Columns: 8 } }],
       ["packed twice", deflateSync(zipped), { Filter: ["FlateDecode", "FlateDecode"] }],
       // Read, but whether it came out as it went in is not known: a restore too many stays in it.
+      ["its check sum does not fit", wrongSum(zipped), { Filter: "FlateDecode" }],
+      ["its check sum is a byte short", zipped.subarray(0, -1), { Filter: "FlateDecode" }],
       ["in letters, with a restore too many", ascii85(zipped), { Filter: ["ASCII85Decode", "FlateDecode"] }],
       ["in letters only, with one", ascii85(Buffer.from(STRAY)), { Filter: "ASCII85Decode" }],
       ["17 MB of steps", OPEN.padEnd(17 * 1024 * 1024), {}],
@@ -459,6 +467,9 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     const usual = Array.from({ length: 20 }, (_, page) => `${OPEN} ${Array.from({ length: 300 }, (_, n) => `${((page + n) * 7919) % 997} ${((page + n) * 6133) % 991} 5 5 re`).join(" ")} f`);
     expect(usual.reduce((sum, steps) => sum + deflateSync(steps).length * 1032, 0)).toBeGreaterThan(16 * 1024 * 1024);
     expect(await sealedPieces(({ context }) => usual.map((steps) => [context.register(context.flateStream(steps))])), "20 pages as they usually are").toEqual(Array(21).fill(5));
+    const cut = deflateSync(`${OPEN} ${Array.from({ length: 5_000 }, (_, n) => `${(n * 7919) % 997} ${(n * 6133) % 991} 5 5 re`).join(" ")} f`).subarray(0, -1);
+    expect(cut.length * 1032).toBeGreaterThan(16 * 1024 * 1024);
+    expect(await sealedPieces(({ context }) => [[context.register(PDFRawStream.of(context.obj({ Filter: "FlateDecode" }), cut))]]), "a large piece, its check sum a byte short").toEqual([5, 5]);
     expect(await sealedPieces(({ context }) => [[context.register(context.flateStream(large))]]), "17 MB of steps in 17 KB").toEqual([4, 4]);
     expect(await sealedPieces(({ context }) => [[context.register(context.stream(large))]]), "17 MB in the file: nothing is unpacked").toEqual([4, 5]);
     expect(await sealedPieces(({ context }) => [Array(17_000).fill(context.register(context.stream("1 w\n")))]), "a small piece named many thousand times").toEqual([17_003, 4]);
