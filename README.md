@@ -112,7 +112,7 @@ reservation is still held server-side (24 h TTL, fail-closed — the id verifies
 If the answer to the commit is lost, the document may be registered already.
 `sealDocument` then sends the same commit again, under the same id, until
 ValidPay says how it ended, so one call never registers a document twice. If
-nobody says so within some minutes, it throws `seal_not_confirmed`. Wait five
+nobody says so within some minutes, it throws `seal_not_confirmed`. Wait ten
 minutes then, and ask for the id in `details.reservation_id` with `getIntent()`
 (the key needs `intent:read`):
 
