@@ -218,12 +218,16 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   pages, each at its printed size. A photo is turned the way it is meant to be
   seen. What an image file says beside its picture (the phone or camera, the
   time, the place) does not go into the PDF; the picture of a JPEG is unchanged.
-  Any other file is sealed as it is, with a certificate PDF that carries the QR.
+  Any other file is sealed as it is, with a certificate PDF that carries the QR
+  (a letter that its font does not have is written there without its accent, or
+  as `?`). A PDF that no QR can be drawn on is refused before an identity is
+  reserved.
   Commit failures carry `details.reservation_id` / `details.qr_mac` (the
   draft stays held server-side, 24 h TTL, fail-closed); network-shaped commit
   failures are retried once automatically, and a retry answered
   `already_committed` (lost response) is recovered as success.
-- `readPdfPageSizes(pdf)` — page geometry helper (points) on the same lazy
+- `readPdfPageSizes(pdf)`: each page's width and height in points, as a viewer
+  shows it (cropped, rotated, in its own unit), on the same lazy
   `pdf-lib` loader as `embedQr`; used to convert the canonical placement to
   the commit contract's center-percent `qr_placement` record.
 - New exports: `DEFAULT_SEAL_PLACEMENT` (1.0 in QR, bottom-right, 0.5 in
@@ -246,9 +250,11 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - `placement: "auto"` keeps off text that runs up, down or slanting across the
   page, and still uses the corners that a word across the page leaves free. It
   keeps `minWidthPt` when that is more than the mark needs.
-- An unknown corner or unit, a page that is no whole number and an empty `tenant`
-  are refused (`invalid_argument`) before anything is reserved. Until now an
-  unknown corner meant the lower right one.
+- An unknown corner or unit, a page that is no whole number, an empty `tenant`
+  and a verify page's address without `https://` or `http://` are refused
+  (`invalid_argument`), by `sealDocument()` before anything is reserved, and so
+  is there a QR narrower than 1 pt or wider than 2,000 pt. Until now an unknown
+  corner meant the lower right one.
 - A QR flush with the page's edge is no longer refused for a rounding error.
 - **Anti-fake QR MAC (`?m=`) forwarding to the KeyHalve rail.** Documents sealed
   since QR-MAC enforcement carry `&m=` in their verify URL, and the rail gates

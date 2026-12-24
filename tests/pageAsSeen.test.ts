@@ -26,6 +26,8 @@ interface Sheet {
   name: string;
   page: string;
   file?: string;
+  /** What its /Parent says, when that is not the file's page tree. */
+  parent?: string;
   plain?: boolean;
   broken?: boolean;
   seen: [number, number];
@@ -47,7 +49,7 @@ function pdfOf(sheets: Sheet[], drawn: string[] = []): Uint8Array {
     ...sheets.flatMap((s, i) => {
       const ink = drawn[i] ?? "";
       return [
-        `<< /Type /Page /Parent 2 0 R ${said(s)} /Resources << >> /Contents ${4 + 2 * i} 0 R >>`,
+        `<< /Type /Page /Parent ${s.parent ?? "2 0 R"} ${said(s)} /Resources << >> /Contents ${4 + 2 * i} 0 R >>`,
         `<< /Length ${ink.length} >>\nstream\n${ink}\nendstream`,
       ];
     }),
@@ -355,10 +357,13 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     const [own, all] = [await piecesOf(pdf), await piecesOf(await stamped(pdf))];
     expect(own.map((piece, n) => same(piece, all[n + 1]!))).toEqual([true, false, true]);
     expect(stepsOf(all[2]!)).toBe("1 w   0 0 10 10 re f");
-    // Also beside a piece in letters: that one is only read.
-    const letters = await packed(`${Buffer.from("1 0 0 1 50 50 cm\n").toString("hex")}>`, { Filter: "ASCIIHexDecode" });
-    const mixed = await piecesOf(await stamped(await drawnPdf(letters, "1 w Q 0 0 10 10 re f\n")));
-    expect([same(mixed[1]!, letters), stepsOf(mixed[2]!)]).toEqual([true, "1 w   0 0 10 10 re f"]);
+    // None is, beside a piece in letters: what the restore closes could stand there, and whether that came out exactly is not known.
+    const move = Buffer.from("1 0 0 1 50 50 cm\n");
+    for (const [letters, Filter] of [[`${move.toString("hex")}>`, "ASCIIHexDecode"], [ascii85(move), "ASCII85Decode"]] as const) {
+      const mixed = await drawnPdf(await packed(letters, { Filter }), "1 w Q 0 0 10 10 re f\n");
+      const [theirs, after] = [await piecesOf(mixed), await piecesOf(await stamped(mixed))];
+      expect(theirs.map((piece, n) => same(piece, after[n + 1]!)), Filter).toEqual([true, true]);
+    }
   });
 
   it("a piece that two pages share is written anew for the page that has nothing to restore there, and for that page alone", async () => {
@@ -394,15 +399,22 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     return `${text}~>`;
   }
 
+  /** The same with its last byte, the last of its check sum, changed. */
+  const wrongSum = (zipped: Uint8Array) => Buffer.from(zipped.map((value, n) => (n === zipped.length - 1 ? value ^ 1 : value)));
+
   it("a drawing is read however programs usually pack it, and looks as it did", async () => {
     const zipped = deflateSync(STRAY);
+    const zippedOpen = deflateSync(OPEN);
     for (const [what, contents, said] of [
       ["not at all", STRAY, {}],
       ["as nearly every program does", zipped, { Filter: "FlateDecode" }],
       ["the same, written as a list", zipped, { Filter: ["FlateDecode"] }],
       ["the same, a line end counted in", Buffer.concat([zipped, Buffer.from("\r\n")]), { Filter: "FlateDecode" }],
       // A save never closed: only a closing goes behind these.
-      ["the same, in letters", ascii85(deflateSync(OPEN)), { Filter: ["ASCII85Decode", "FlateDecode"] }],
+      ["its check sum is a byte short", zippedOpen.subarray(0, -1), { Filter: "FlateDecode" }],
+      ["it has none", zippedOpen.subarray(0, -4), { Filter: "FlateDecode" }],
+      ["it does not fit", wrongSum(zippedOpen), { Filter: "FlateDecode" }],
+      ["in letters", ascii85(zippedOpen), { Filter: ["ASCII85Decode", "FlateDecode"] }],
       ["in letters only", ascii85(Buffer.from(OPEN)), { Filter: "ASCII85Decode" }],
       ["in the digits 0 to F", `${Buffer.from(OPEN).toString("hex")}>`, { Filter: "ASCIIHexDecode" }],
     ] as const) {
@@ -422,11 +434,12 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
       ["a way nobody knows", OPEN, { Filter: "Nothing" }],
       ["kept in a file of its own", OPEN, { F: "other.txt" }],
       ["damaged", Buffer.from("no such thing"), { Filter: "FlateDecode" }],
-      ["its check sum does not fit", Buffer.from(zipped.map((value, n) => (n === zipped.length - 1 ? value ^ 1 : value))), { Filter: "FlateDecode" }],
       ["with a predictor", deflateSync(rows), { Filter: "FlateDecode", DecodeParms: { Predictor: 12, Columns: 8 } }],
       ["the same, by its short name", deflateSync(rows), { Filter: "FlateDecode", DP: { Predictor: 12, Columns: 8 } }],
       ["packed twice", deflateSync(zipped), { Filter: ["FlateDecode", "FlateDecode"] }],
       // Read, but whether it came out as it went in is not known: a restore too many stays in it.
+      ["its check sum does not fit", wrongSum(zipped), { Filter: "FlateDecode" }],
+      ["its check sum is a byte short", zipped.subarray(0, -1), { Filter: "FlateDecode" }],
       ["in letters, with a restore too many", ascii85(zipped), { Filter: ["ASCII85Decode", "FlateDecode"] }],
       ["in letters only, with one", ascii85(Buffer.from(STRAY)), { Filter: "ASCII85Decode" }],
       ["17 MB of steps", OPEN.padEnd(17 * 1024 * 1024), {}],
@@ -461,6 +474,9 @@ describe("a page whose own drawing leaves something open", { timeout: 60_000 }, 
     const usual = Array.from({ length: 20 }, (_, page) => `${OPEN} ${Array.from({ length: 300 }, (_, n) => `${((page + n) * 7919) % 997} ${((page + n) * 6133) % 991} 5 5 re`).join(" ")} f`);
     expect(usual.reduce((sum, steps) => sum + deflateSync(steps).length * 1032, 0)).toBeGreaterThan(16 * 1024 * 1024);
     expect(await sealedPieces(({ context }) => usual.map((steps) => [context.register(context.flateStream(steps))])), "20 pages as they usually are").toEqual(Array(21).fill(5));
+    const cut = deflateSync(`${OPEN} ${Array.from({ length: 5_000 }, (_, n) => `${(n * 7919) % 997} ${(n * 6133) % 991} 5 5 re`).join(" ")} f`).subarray(0, -1);
+    expect(cut.length * 1032).toBeGreaterThan(16 * 1024 * 1024);
+    expect(await sealedPieces(({ context }) => [[context.register(PDFRawStream.of(context.obj({ Filter: "FlateDecode" }), cut))]]), "a large piece, its check sum a byte short").toEqual([5, 5]);
     expect(await sealedPieces(({ context }) => [[context.register(context.flateStream(large))]]), "17 MB of steps in 17 KB").toEqual([4, 4]);
     expect(await sealedPieces(({ context }) => [[context.register(context.stream(large))]]), "17 MB in the file: nothing is unpacked").toEqual([4, 5]);
     expect(await sealedPieces(({ context }) => [Array(17_000).fill(context.register(context.stream("1 w\n")))]), "a small piece named many thousand times").toEqual([17_003, 4]);
@@ -704,7 +720,11 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     const check = Buffer.from(pdfOf([sheet("cropped to a check")]));
     const stamp = Buffer.from(pdfOf([{ name: "a stamp", page: "/MediaBox [0 0 50 40]", seen: [50, 40] }]));
     const mixed = Buffer.from(pdfOf([sheet("a plain Letter page"), sheet("cropped to a check")]));
+    const far = `1${"0".repeat(308)}`;
+    const endless = Buffer.from(pdfOf([{ name: "a page without an end", page: `/MediaBox [-${far} 0 ${far} 792]`, seen: [Infinity, 792] }]));
     for (const [file, more] of [
+      [endless, {}],
+      [endless, { placement: { x: 36, y: 36, width: 72 } }],
       [check, { placement: { x: 300, y: 300, width: 72 } }],
       [mixed, { placement: { x: 300, y: 300, width: 72 }, allPages: true }],
       [stamp, {}],
@@ -724,6 +744,10 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       [{ x: 3, y: 3, width: 3, units: "cm" }, "placement.units must be one of"],
       [{ x: 36, y: 36, width: 72, anchor: "center" }, "placement.anchor must be one of"],
       [{ x: 36, y: 36, width: 72, page: 1.5 }, "placement.page 1.5 is out of range"],
+      [{ x: 36, y: 36, width: 72, page: "1" }, 'placement.page "1" is out of range'],
+      [{ mode: "auto", page: "1" }, 'placement.page "1" is out of range'],
+      [{ x: 36, y: 36, width: 0.3 }, "placement.width must be between 1 and 2000 pt"],
+      [{ x: 0.1, y: 0.1, width: 0.01, units: "in" }, "placement.width must be between 1 and 2000 pt"],
       [{ mode: "auto", preferredAnchor: "center" }, "preferredAnchor must be one of"],
       [{ mode: "auto", qrWidthPt: 72, preferredAnchor: "center" }, "preferredAnchor must be one of"],
       [{ mode: "auto", qrWidthPt: 72, marginPt: -1 }, "marginPt/clearancePt >= 0"],
@@ -739,11 +763,101 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     }
   });
 
-  it("an empty tenant is refused before anything is reserved, for a page and for a file that gets a certificate", async () => {
+  it("a tenant without a name, and an address that no phone opens, are refused before anything is reserved, for a page and for a file that gets a certificate", async () => {
+    const [tenant, address] = ["tenant must be non-empty when given", "the verify page's address must begin with https:// or http://"];
     for (const file of [Buffer.from(pdfOf([sheet("a plain Letter page")])), Buffer.from("no PDF")]) {
-      const { client, asked } = api();
-      await expect(client.sealDocument({ file, documentType: "invoice", tenant: "" })).rejects.toMatchObject({ code: "invalid_argument", message: "tenant must be non-empty when given" });
-      expect(asked).toEqual([]);
+      for (const [more, message] of [
+        [{ tenant: "" }, tenant],
+        [{ tenant: " \t" }, tenant],
+        [{ verifyBaseUrl: "" }, address],
+        [{ verifyBaseUrl: "/" }, address],
+        [{ verifyBaseUrl: "verify.example.com" }, address],
+      ] as const) {
+        const { client, asked } = api();
+        await expect(client.sealDocument({ file, documentType: "invoice", ...more }), JSON.stringify(more)).rejects.toMatchObject({ code: "invalid_argument", message });
+        expect(asked).toEqual([]);
+      }
+    }
+  });
+
+  it("a page that does not hang in the file's page tree is refused before anything is reserved", async () => {
+    const letter = sheet("a plain Letter page");
+    const files: Array<[string, Sheet[]]> = [
+      ["its /Parent is a list", [{ ...letter, parent: "[2 0 R]" }]],
+      ["its /Parent is a drawing", [{ ...letter, parent: "4 0 R" }]],
+      ["its /Parent is the file's catalog", [{ ...letter, parent: "1 0 R" }]],
+      ["the page tree is its own parent", [{ ...letter, file: "/Parent 2 0 R" }]],
+      ["so is the second page of two", [letter, { ...letter, parent: "[2 0 R]" }]],
+    ];
+    const { client, asked } = api();
+    for (const [what, sheets] of files) {
+      const file = Buffer.from(pdfOf(sheets));
+      for (const more of [{}, { placement: "auto" as const }, { allPages: true }]) {
+        await expect(client.sealDocument({ file, documentType: "invoice", ...more }), what).rejects.toMatchObject({
+          name: "ValidPayError",
+          code: "unsupported_file_type",
+          message: "The document could not be parsed as a PDF after normalization (supported: PDF, PNG, JPEG, WebP, TIFF, GIF).",
+        });
+      }
+      await expect(readPdfPageSizes(file), what).rejects.toThrow();
+    }
+    // Of the fifteen none has reserved an identity. A page in order reserves one, once.
+    expect(asked).toEqual([]);
+    await client.sealDocument({ file: Buffer.from(pdfOf([letter])), documentType: "invoice" });
+    expect(asked).toEqual(["/v1/intent/reserve", "/v1/intent/commit"]);
+  });
+
+  it("a page that cannot be drawn on is refused before anything is reserved; another page of its file is sealed", async () => {
+    const letter = sheet("a plain Letter page");
+    // Its notes are no list, as they have to be: pdf-lib refuses the page when it first draws there.
+    const file = Buffer.from(pdfOf([letter, { ...letter, page: `${letter.page} /Annots << /Type /Annot >>` }]));
+    const { client, asked } = api();
+    for (const more of [{ placement: { page: 2, x: 36, y: 36, width: 72 } }, { placement: { mode: "auto" as const, page: 2 } }, { allPages: true }]) {
+      await expect(client.sealDocument({ file, documentType: "invoice", ...more }), JSON.stringify(more)).rejects.toMatchObject({ code: "unsupported_file_type" });
+    }
+    expect(asked).toEqual([]);
+    const sealed = await client.sealDocument({ file, documentType: "invoice" });
+    const [first, second] = await asShown(sealed.sealedPdf);
+    expectQr(first!, cornerOf("bottom-right", letter.seen, 36, 72), sealed.verifyUrl, "the first page");
+    expect(second!.shapes).toEqual([]);
+  });
+
+  it("the widest and the smallest QR that the API's record of it can hold", async () => {
+    const file = Buffer.from(pdfOf([{ name: "a banner", page: "/MediaBox [0 0 3000 3000]", seen: [3000, 3000] }]));
+    const { client, asked, committed } = api();
+    await expect(client.sealDocument({ file, documentType: "invoice", placement: { x: 36, y: 36, width: 2001 } })).rejects.toThrow("placement.width must be between 1 and 2000 pt");
+    expect(asked).toEqual([]);
+    for (const width of [1, 2000]) {
+      await client.sealDocument({ file, documentType: "invoice", placement: { x: 36, y: 36, width } });
+      expect(committed().qr_placement.width).toBe(width);
+    }
+  });
+
+  it("a corner, a unit or a page of null is none given", async () => {
+    const file = Buffer.from(pdfOf([sheet("a plain Letter page")]));
+    const { client } = api();
+    const byHand = await client.sealDocument({ file, documentType: "invoice", placement: { anchor: null, units: null, page: null, x: 36, y: 36, width: 72 } as never });
+    expectQr((await asShown(byHand.sealedPdf))[0]!, cornerOf("top-left", [612, 792], 36, 72), byHand.verifyUrl, "by hand");
+    for (const more of [{}, { qrWidthPt: 72 }]) {
+      const auto = await client.sealDocument({ file, documentType: "invoice", placement: { mode: "auto", preferredAnchor: null, ...more } as never });
+      expect(auto.autoPlacement![0]!.anchorTried).toBe("bottom-right");
+    }
+  });
+
+  it("a page with nothing on it, its list of drawings empty or none at all, and a PDF behind a control character: each gets its QR", async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([612, 792]).node.set(PDFName.of("Contents"), doc.context.obj([]));
+    doc.addPage([612, 792]).node.delete(PDFName.of("Contents"));
+    const { client } = api();
+    const sealed = await client.sealDocument({ file: Buffer.from(await doc.save()), documentType: "invoice", allPages: true });
+    for (const [i, page] of (await asShown(sealed.sealedPdf)).entries()) {
+      expectQr(page, cornerOf("bottom-right", [612, 792], 36, 72), sealed.verifyUrl.replace("#", `&p=${i + 1}#`), `page ${i + 1}`);
+    }
+    for (const placement of [undefined, "auto"] as const) {
+      const behind = await client.sealDocument({ file: Buffer.concat([Buffer.from([4]), pdfOf([sheet("a plain Letter page")])]), documentType: "invoice", ...(placement ? { placement } : {}) });
+      expect(behind.sealMode).toBe("stamped");
+      const auto = behind.autoPlacement?.[0];
+      expectQr((await asShown(behind.sealedPdf))[0]!, auto ? { left: auto.x, top: auto.y, size: auto.widthPt } : cornerOf("bottom-right", [612, 792], 36, 72), behind.verifyUrl, placement ?? "default corner");
     }
   });
 });

@@ -1,12 +1,11 @@
 /**
  * A PDF page's own drawing can leave something open; what is drawn on the page next
  * then lands elsewhere, in another size, or nowhere (leftOpen.ts says why). So the page
- * is made to close it before the QR is drawn, by the same rule as on ValidPay's website
- * and in its API.
+ * is made to close it before the QR is drawn, as on ValidPay's website and in its API.
  *
  * pdf-lib is handed in, not imported: it is an optional peer dependency.
  */
-import { inflateSync } from "node:zlib";
+import { constants, inflateRawSync, inflateSync } from "node:zlib";
 import { leftOpen } from "./leftOpen.js";
 import type { LibOfLists, PageWithList } from "./ownList.js";
 
@@ -40,8 +39,8 @@ export interface PageWithSteps {
 }
 
 /** The drawings of a document's pages are read up to this size, unpacked, all its pages
- *  together: about a second. From the page that passes it on, each is sealed as it is.
- *  (A page of text has some 0.05 MB of drawing.) */
+ *  together: about a second. A page that does not fit into what is left of it is sealed as
+ *  it is. (A page of text has some 0.05 MB of drawing.) */
 const DRAWINGS_MAX_BYTES = 16 * 1024 * 1024;
 /** Each piece counts as this much at least: a list can name one small piece many thousand times. */
 const PIECE_MIN_BYTES = 1024;
@@ -62,11 +61,12 @@ function packingOf(lib: LibOfSteps, dict: PdfDict): string {
   return filter instanceof lib.PDFArray ? filter.asArray().join(" ") : String(filter ?? "");
 }
 
-/** One piece of a page's drawing, unpacked. Throws where that would not be exact, or is too
- *  much: packed in another way or with parameters (F and DP are their short names), damaged,
- *  or too large. The letters are read by pdf-lib, the packing by Node's own zlib, which looks
- *  at the check sum and stops at the size it is given. */
-function unpacked(lib: LibOfSteps, piece: unknown, toRead: LeftToRead): Uint8Array {
+/** One piece of a page's drawing, unpacked, and whether it is known to have come out as it
+ *  went in: a check sum says so, and letters have none of their own. Throws where it is packed
+ *  in another way or with parameters (F and DP are their short names), damaged, or too large.
+ *  The letters are read by pdf-lib, the packing by Node's own zlib, which looks at the check
+ *  sum and stops at the size it is given. */
+function unpacked(lib: LibOfSteps, piece: unknown, toRead: LeftToRead): { steps: Uint8Array; exact: boolean } {
   if (!(piece instanceof lib.PDFRawStream)) throw new Error("not a piece of the page as it came");
   const { dict, contents } = piece;
   const packing = PACKED.exec(packingOf(lib, dict));
@@ -77,13 +77,23 @@ function unpacked(lib: LibOfSteps, piece: unknown, toRead: LeftToRead): Uint8Arr
   if (least > left) throw new Error("a drawing too large to be read here"); // Nothing unpacked, nothing counted.
   const count = (size: number) => (toRead.bytes = Math.max(0, left - size));
   let steps = contents;
+  let exact = !letters;
   if (letters) steps = lib.decodePDFRawStream(lib.PDFRawStream.of(dict.context.obj({ Filter: letters.slice(1) }), contents)).decode();
   // Counted first as the most it can be: one that turns out not to be read after all has cost as much.
   count(flate ? steps.length * FLATE_MOST : steps.length);
   if (steps.length > left) throw new Error("a drawing too large to be read here");
-  if (flate) steps = inflateSync(steps, { maxOutputLength: left });
+  if (flate) {
+    try {
+      steps = inflateSync(steps, { maxOutputLength: left });
+    } catch (cause) {
+      if ((cause as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") throw cause;
+      // Is only its check sum wrong, or cut short? Viewers do not look at it, and draw what comes out without it.
+      steps = inflateRawSync(steps.subarray(2), { maxOutputLength: left, finishFlush: constants.Z_SYNC_FLUSH });
+      exact = false;
+    }
+  }
   count(Math.max(steps.length, least));
-  return steps;
+  return { steps, exact };
 }
 
 /** Make the page close what it opens, and nothing more. What it lacks is put behind its own
@@ -93,24 +103,23 @@ export function closeWhatIsLeftOpen(lib: LibOfSteps, { node }: PageWithSteps, to
   const { context } = node;
   const contents = node.Contents();
   const refs = contents instanceof lib.PDFArray ? contents.asArray() : [node.get(lib.PDFName.of("Contents"))];
-  let pieces: Uint8Array[];
+  let pieces: Array<ReturnType<typeof unpacked>>;
   let left: ReturnType<typeof leftOpen>;
   try {
     pieces = refs.map((ref) => unpacked(lib, context.lookup(ref), toRead));
-    left = leftOpen(pieces);
+    left = leftOpen(pieces.map(({ steps }) => steps));
   } catch {
     return; // It cannot be read here: sealed as it is.
   }
   const { closings } = left;
-  // What is to be written anew must have come out exactly: the check sum says so, and letters
-  // have none of their own. Then nothing is taken out of the page.
-  const inLetters = (ref: unknown) => packingOf(lib, (context.lookup(ref) as PdfStream).dict).includes("ASCII");
-  const exact = left.stray.every((places, n) => places.length === 0 || !inLetters(refs[n]));
+  // A `Q` is taken out when it is known to have nothing to close, and that could stand in any piece in front of it:
+  // all of them must have come out exactly.
+  const exact = pieces.every((piece) => piece.exact);
   const stray = left.stray.map((places) => (exact ? places : []));
   if (!closings && stray.every((places) => places.length === 0)) return;
   const own = refs.map((ref, n) => {
     if (stray[n]!.length === 0) return ref;
-    const steps = Uint8Array.from(pieces[n]!); // A copy: the piece can be the file itself.
+    const steps = Uint8Array.from(pieces[n]!.steps); // A copy: the piece can be the file itself.
     for (const at of stray[n]!) steps[at] = SPACE;
     return context.register(context.flateStream(steps));
   });

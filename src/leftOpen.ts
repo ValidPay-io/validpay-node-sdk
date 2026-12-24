@@ -151,6 +151,8 @@ export function leftOpen(pieces: Uint8Array[]): { stray: number[][]; closings: s
       if (ends.pop() !== end) understood = false;
     } else {
       until((b) => KIND[b] !== 0);
+      // Chrome ends a name at a byte 80 or FF, which it takes for a space; pdf.js reads on.
+      if (isName && drawing.subarray(from, at).some((b) => b > 127)) understood = false;
       if (isName && !picture) continue;
       let numbers = from;
       while (numbers < at && isOfNumber(drawing[numbers]!)) numbers++;
