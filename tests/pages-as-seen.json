@@ -36,6 +36,7 @@
     { "name": "a crop", "page": "/MediaBox [0 0 612 792] /CropBox null", "file": "/CropBox [100 100 400 500]", "seen": [612, 792] },
     { "name": "a sheet", "page": "/MediaBox null", "file": "/MediaBox [0 0 300 400]", "seen": [612, 792] },
     { "name": "a unit", "page": "/MediaBox [0 0 612 792] /UserUnit null", "seen": [612, 792] },
-    { "name": "a turn that is null in an object of its own", "page": "/MediaBox [0 0 612 792] /Rotate {null}", "file": "/Rotate 90", "seen": [612, 792] }
+    { "name": "a turn that is null in an object of its own", "page": "/MediaBox [0 0 612 792] /Rotate {null}", "file": "/Rotate 90", "seen": [612, 792] },
+    { "name": "a crop that is null in an object of its own, on a sheet that is null", "page": "/MediaBox null /CropBox {null}", "file": "/MediaBox [0 0 300 400]", "seen": [612, 792] }
   ]
 }

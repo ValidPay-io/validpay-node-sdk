@@ -47,7 +47,7 @@ export interface PageWithBoxes {
   getMediaBox(): Rect;
   getCropBox(): Rect;
   getRotation(): { angle: number };
-  node: { lookup(name: unknown): unknown; ascend(visitor: (node: { get(name: unknown, keepNull: true): unknown }) => void): void };
+  node: { context: { lookup(object: unknown): unknown }; lookup(name: unknown): unknown; ascend(visitor: (node: { get(name: unknown, keepNull: true): unknown }) => void): void };
 }
 
 /** What this asks of pdf-lib itself. */
@@ -64,13 +64,15 @@ type Box = [number, number, number, number];
 const LETTER: Box = [0, 0, 612, 792];
 
 /** What pdf-lib reads for an entry of a page; it throws when the viewers' search for the entry finds none, or ends
- *  in a null. (For a page without a crop pdf-lib gives the sheet, which it looks for past a null.) */
+ *  in a null, which can stand in an object of its own. (For a page without a crop pdf-lib gives the sheet, which it
+ *  looks for past a null.) */
 function asSaid<T>(lib: PageLib, page: PageWithBoxes, entry: string, read: () => T): T {
   let said: unknown;
   page.node.ascend((node) => {
     said ??= node.get(lib.PDFName.of(entry), true);
   });
-  if (said === undefined || said === lib.PDFNull) throw new Error(`the page has no ${entry}`);
+  const value = page.node.context.lookup(said);
+  if (value === undefined || value === lib.PDFNull) throw new Error(`the page has no ${entry}`);
   return read();
 }
 
