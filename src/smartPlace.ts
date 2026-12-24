@@ -42,9 +42,8 @@
  * expanded rect strictly crosses it. Boxes with non-finite fields are
  * ignored.
  *
- * THE LINE'S STRIP (website copy, Dec 22; Command's row "caption strip clear"
- * after VP-149: the copies in the kits do not have it yet). Every QR the
- * website stamps carries one line, "verify.keyhalve.com", 2 pt under it
+ * THE LINE'S STRIP. Every QR that the website and the kits stamp carries one
+ * line, "verify.keyhalve.com", 2 pt under it
  * (qrCaption.ts). With `captionStrip: true` a candidate is FREE only if,
  * besides the test above, the strip that line needs is clear of every
  * obstacle: under the QR (its gap, its size and its descent: 9.24 pt under a
@@ -340,7 +339,7 @@ export function chooseClearRect(
           break;
         }
       }
-      // The line's strip (website copy): clear under the QR, or above it.
+      // The line's strip: clear under the QR, or above it.
       const captionWhere = captionStrip && free ? captionSideByInk(solid, pageWidthPt, pageHeightPt, { x, y, width: w }) : null;
       if (free && (!captionStrip || captionWhere !== null)) {
         return {
