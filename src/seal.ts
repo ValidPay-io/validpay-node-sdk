@@ -135,7 +135,9 @@ export interface SealDocumentFields {
  * near the preferred corner allows, up to `maxWidthPt` (default 1.5 in) for
  * scannability, and only shrinks toward `minWidthPt` — going plain — when the
  * corner is cramped. Setting `qrWidthPt` OPTS OUT of grow-to-fit and pins that
- * fixed size (legacy shrink-only ladder). Everything is computed LOCALLY
+ * fixed size (legacy shrink-only ladder). A page that is one picture (a scan, a
+ * photo) counts as empty: there the QR goes into the preferred corner, whatever
+ * the picture shows in it. Everything is computed LOCALLY
  * (requires the optional peer dependency `pdfjs-dist`); the page content never
  * leaves the process. The bare string `"auto"` is shorthand for
  * `{ mode: "auto" }`.
@@ -291,7 +293,6 @@ interface RawCommitResponse {
 const NON_RETRIABLE_COMMIT_ERRORS = new Set([
   "reservation_not_found",
   "reservation_conflict",
-  "already_committed",
   "reservation_expired",
   // The rail already holds this draft's piece under another key: this
   // reservation can never be committed; start a new seal.
@@ -378,21 +379,21 @@ const COMMIT_TIMEOUT_MS = 120_000;
  *  for two minutes when a commit was cut off, so the last try comes after that. */
 const ASK_AGAIN_FOR_MS = 180_000;
 
-/** Nobody has said with this how the commit ended: it may be on its way, or done. */
-const leavesOpen = ({ code, status = 0 }: ValidPayError): boolean =>
-  code === "network_error" ||
-  code === "commit_in_progress" ||
-  code === "internal_error" ||
-  (code === "http_error" && status >= 500);
+/** The API's own words for a commit that it did not begin. */
+const NOT_BEGUN = new Set(["rail_unavailable", "uploads_unavailable", "rail_not_configured"]);
 
-/** The API has looked at this very reservation: nothing is registered under it, and nothing is on its way. */
+/** Nobody has said with this how the commit ended: it may be on its way, or done. (A gateway in front of the API
+ *  waits some time for its answer, and then speaks in its place while the API works on.) */
+const leavesOpen = ({ code, status = 0 }: ValidPayError): boolean =>
+  code === "network_error" || code === "commit_in_progress" || (status >= 500 && !NOT_BEGUN.has(code));
+
+/** The API has looked at this very reservation, and nothing is registered under it. */
 const isRefused = ({ code, status }: ValidPayError): boolean =>
   NON_RETRIABLE_COMMIT_ERRORS.has(code) || code === "rail_unavailable" || status === 402;
 
 /**
  * POST the commit, and the same one again while nobody has said how it ended,
- * after 2, 4, 8 ... seconds. `already_committed` then is our own commit whose
- * answer was lost: a success. Shared by the stamped and sidecar paths so the
+ * after 2, 4, 8 ... seconds. Shared by the stamped and sidecar paths so the
  * failure contract is identical.
  */
 async function commitUntilKnown(
@@ -401,17 +402,23 @@ async function commitUntilKnown(
   intentId: string,
   reserveVerificationUrl: string | undefined,
 ): Promise<RawCommitResponse> {
-  let openSince = 0;
+  let openSince: number | undefined;
   for (let pause = 2_000; ; pause *= 2) {
+    let open: ValidPayError;
     try {
-      return await http.request<RawCommitResponse>("POST", "/v1/intent/commit", {
+      const data = await http.request<RawCommitResponse | undefined>("POST", "/v1/intent/commit", {
         body,
         auth: true,
         timeoutMs: COMMIT_TIMEOUT_MS,
       });
+      if (data?.retrieval_id === intentId) return data;
+      // (Not the API's answer: some proxy's page, or nothing.)
+      open = new ValidPayError("invalid_response", "API response missing retrieval_id", { details: data });
     } catch (err) {
       if (!(err instanceof ValidPayError)) throw err;
-      if (openSince && err.code === "already_committed") {
+      // The identity was reserved in this very call, so what is registered under it is our own commit: its answer
+      // was lost, or a gateway sent it to a second server by itself.
+      if (err.code === "already_committed") {
         return {
           retrieval_id: intentId,
           ...(reserveVerificationUrl !== undefined
@@ -419,19 +426,31 @@ async function commitUntilKnown(
             : {}),
         };
       }
-      if (openSince ? isRefused(err) : !leavesOpen(err)) throw err;
-      openSince ||= Date.now();
-      if (Date.now() + pause - openSince > ASK_AGAIN_FOR_MS) {
-        const said = err.message.replace(/ Wait a moment, then check your documents\.$/, "");
-        // (Without the last answer's status: a program that repeats a call after a 5xx would register a second document.)
-        throw new ValidPayError(
-          "seal_not_confirmed",
-          `${said.replace(/\.?$/, ".")} Wait a moment, then check your documents (${intentId}).`,
-          { details: err.details, cause: err },
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, pause));
+      if (openSince === undefined ? !leavesOpen(err) : isRefused(err)) throw err;
+      open = err;
     }
+    // (Not the time of day: somebody may set that meanwhile.)
+    openSince ??= performance.now();
+    if (performance.now() + pause - openSince > ASK_AGAIN_FOR_MS) {
+      const said = open.message.replace(/ Wait a moment, then check your documents\.$/, "");
+      // (Without the last answer's status: a program that repeats a call after a 5xx would register a second document.)
+      throw new ValidPayError(
+        "seal_not_confirmed",
+        `${said.replace(/\.?$/, ".")} Wait a moment, then check your documents (${intentId}).`,
+        { details: open.details, cause: open },
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+}
+
+/** The caller's fields as they go out. What cannot be written as JSON (a BigInt) is refused before anything is
+ *  reserved, and what the caller does with the object later changes nothing in what is sent. */
+function asSent(fields: SealDocumentFields | undefined): SealDocumentFields {
+  try {
+    return JSON.parse(JSON.stringify(fields ?? {})) as SealDocumentFields;
+  } catch (cause) {
+    throw new ValidPayError("invalid_argument", `fields cannot be written as JSON: ${(cause as Error).message}`, { cause });
   }
 }
 
@@ -478,6 +497,7 @@ async function sealSidecarWithHttp(
   http: SealHttp,
   params: SealDocumentParams,
   rawBytes: Uint8Array,
+  fields: SealDocumentFields,
   window: ValidityWindow,
 ): Promise<SealDocumentResult> {
   const tenant = params.tenant ?? DEFAULT_TENANT;
@@ -514,7 +534,6 @@ async function sealSidecarWithHttp(
     const verifyUrl = buildVerifyUrl(intentId, shareA, { baseUrl: verifyBase, tenant, qrMac });
 
     // ── 4. Generate the certificate PDF (QR carrier) ──────────────────────
-    const fields = params.fields ?? {};
     const { reference, dateIssued, expirationDate, notes, ...extraFields } = fields;
     const disclosed: CertificateField[] = [];
     if (reference !== undefined) disclosed.push({ label: "Reference", value: String(reference) });
@@ -610,6 +629,7 @@ export async function sealDocumentWithHttp(
     baseUrl: params.verifyBaseUrl ?? DEFAULT_VERIFY_BASE_URL,
   });
   const window = validityWindow(params);
+  const fields = asSent(params.fields);
   await loadStampPeers();
 
   const rawBytes = await loadFileBytes(params.file);
@@ -623,7 +643,7 @@ export async function sealDocumentWithHttp(
   //     PDF. Same scan→decrypt→view flow; no conversion, no format rejection.
   // All in memory — no temp files.
   if (!isStampable(rawBytes)) {
-    return sealSidecarWithHttp(http, params, rawBytes, window);
+    return sealSidecarWithHttp(http, params, rawBytes, fields, window);
   }
   // Stampable: normalize an image into a PDF (a PDF passes through).
   const bytes = await normalizeToPdf(rawBytes);
@@ -899,7 +919,6 @@ export async function sealDocumentWithHttp(
     const commitment = commitmentHash(ciphertext);
 
     // ── 7. The commit body — the dashboard commitSchema, byte-identical ──
-    const fields = params.fields ?? {};
     const { reference, dateIssued, expirationDate, notes, ...extraFields } = fields;
     const metadata: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(extraFields)) {

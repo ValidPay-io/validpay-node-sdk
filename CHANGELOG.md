@@ -56,8 +56,11 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   A commit whose end nobody has told is sent again, the same bytes under the
   same id, after 2, 4, 8 ... seconds, until the API says how it ended. Without
   an answer for some minutes it throws `seal_not_confirmed`
-  (`details.may_be_registered`): look for the id among your documents before you
-  seal the file again. A commit may take two minutes, whatever `timeout` says.
+  (`details.may_be_registered`); the README says what to do then. A commit gets
+  at least two minutes, whatever `timeout` says.
+- `fields` that cannot be written as JSON (a BigInt, an object that holds itself)
+  are refused with `invalid_argument` before anything is reserved, and so is the
+  body of every other call: it used to be a `network_error`.
 - README and package description rewritten in ValidPay's approved words
   (End-Cell, "the key is split three ways", tamper-evident; a scan shows what
   was sealed for a person to compare, it does not prove the paper). Every

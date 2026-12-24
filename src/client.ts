@@ -901,6 +901,14 @@ export class ValidPayClient {
     if (opts.auth) headers["Authorization"] = `Bearer ${this.apiKey}`;
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
+    let body: string | undefined;
+    try {
+      body = JSON.stringify(opts.body); // (undefined for a call without a body.)
+    } catch (cause) {
+      // (A BigInt, an object that holds itself.) Nothing was sent: no "network_error".
+      throw new ValidPayError("invalid_argument", `The request cannot be written as JSON: ${(cause as Error).message}`, { cause });
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(this.timeout, opts.timeoutMs ?? 0));
 
@@ -910,7 +918,7 @@ export class ValidPayClient {
       response = await this.fetchImpl(url, {
         method,
         headers,
-        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        body,
         signal: controller.signal,
       });
       // The time limit covers the answer's body too (launch audit SDK-5).

@@ -362,7 +362,8 @@ export class ValidPayError extends Error {
   /**
    * On a 429: the seconds the API asks you to wait before the next call (its
    * `Retry-After` header, else the body's `retry_after_seconds`). The kit
-   * does not retry by itself.
+   * does not retry by itself, except a commit of `sealDocument()` whose answer
+   * was lost.
    */
   readonly retryAfter?: number;
 
