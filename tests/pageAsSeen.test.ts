@@ -234,7 +234,7 @@ describe("a QR stands where the page's reader sees it", { timeout: 60_000 }, () 
   });
 
   it("a null ends the search for an entry, as in the viewers: the page is stamped, and searched for a free place, as it is shown", async () => {
-    expect(NULLS).toHaveLength(5);
+    expect(NULLS).toHaveLength(6);
     for (const s of NULLS) {
       const pdf = pdfOf([s]);
       const [width, height] = s.seen;
