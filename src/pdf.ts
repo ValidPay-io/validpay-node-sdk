@@ -33,7 +33,7 @@ import {
 import { aDocumentToRead, closeWhatIsLeftOpen, type LibOfSteps, type PageWithSteps } from "./closePage.js";
 import { giveItsOwnList } from "./ownList.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
-import { sayWhatTheyAre, type DocumentOfPages, type LibOfTree } from "./pageTree.js";
+import { pagesShown, sayWhatTheyAre, type DocumentOfPages, type LibOfTree } from "./pageTree.js";
 import { QR_CAPTION, placeQrCaption, qrCaptionSize } from "./qrCaption.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
@@ -369,13 +369,13 @@ export async function stampQrs(pdf: Uint8Array, all: EmbedQrOptions[]): Promise<
     // Between two pages others get their turn: a page takes some 30 ms.
     if (n > 0) await new Promise((resolve) => setTimeout(resolve, 0));
     const pageIndex = (opts.placement.page ?? 1) - 1;
-    if (!pages[pageIndex]) {
+    if (pageIndex >= pages.length) {
       throw new ValidPayError(
         "invalid_argument",
         `placement.page ${opts.placement.page ?? 1} is out of range (document has ${pages.length} page(s))`,
       );
     }
-    const page = pages[pageIndex]!;
+    const page = theOneShown(pages, pageIndex);
     const q = opts.qr ?? {};
     const seen = pageAsSeen(pdfLib, page);
     const rect = resolveQrRectOnPage(opts.placement, seen);
@@ -480,10 +480,11 @@ export async function pageSizesToStamp(pdf: Uint8Array, toStamp: number | "all" 
   const pdfLib = await loadPdfLib();
   const { pages } = await pagesOf(pdfLib, pdf);
   const sizes = pages.map((p) => {
+    if (!p) return { width: 612, height: 792 }; // Nobody can tell the page there; it is not stamped either.
     const { width, height } = pageAsSeen(pdfLib, p);
     return { width, height };
   });
-  for (const p of toStamp === "all" ? pages : pages.filter((_, i) => i + 1 === toStamp)) p.pushOperators();
+  for (const i of pages.keys()) if (toStamp === "all" || i + 1 === toStamp) theOneShown(pages, i).pushOperators();
   return sizes;
 }
 
@@ -723,6 +724,8 @@ interface PdfLibFont {
 type PdfLibRgb = (r: number, g: number, b: number) => unknown;
 
 interface PdfLibModule extends PageLib, LibOfSteps, LibOfTree {
+  PDFName: LibOfTree["PDFName"];
+  PDFArray: LibOfTree["PDFArray"];
   PDFDocument: {
     load: (bytes: Uint8Array) => Promise<
       DocumentOfPages & {
@@ -760,11 +763,21 @@ async function loadPdfLib(): Promise<PdfLibModule> {
   }
 }
 
-/** A document with its pages, as viewers count them. */
+/** A document with its pages, as viewers count them. null: nobody can tell the page there. */
 async function pagesOf(lib: PdfLibModule, pdf: Uint8Array) {
   const doc = await lib.PDFDocument.load(pdf);
   sayWhatTheyAre(lib, doc);
-  return { doc, pages: doc.getPages() };
+  return { doc, pages: pagesShown(lib, doc, doc.getPages()) };
+}
+
+/** The page there, and never another in its stead. */
+function theOneShown(pages: Array<PdfLibPage | null>, index: number): PdfLibPage {
+  const page = pages[index];
+  if (page) return page;
+  throw new ValidPayError(
+    "unsupported_file_type",
+    `placement.page ${index + 1} cannot be sealed: PDF viewers show different pages there, or none`,
+  );
 }
 
 async function loadQrcode(): Promise<QrcodeModule> {
