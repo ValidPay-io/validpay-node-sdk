@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { constants, deflateRawSync, deflateSync, inflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFRef, StandardFonts, type PDFArray, type PDFPage } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDocument, PDFInvalidObject, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFRef, StandardFonts, type PDFArray, type PDFPage } from "pdf-lib";
 import QRCode from "qrcode";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ValidPayClient } from "../src/client.js";
@@ -682,15 +682,23 @@ describe("a page that is written in another way than the standard asks, and that
   // Each place: the page that gets the QR (from 1), or null where nothing is sealed.
   for (const [name, places, odd] of [
     ["the second leads to nothing", [1, null, 3], (doc) => doc.catalog.Pages().Kids().set(1, PDFRef.of(9999))],
-    ["the second has a /Kids that is no list, and does not say what it is", [1, null, 3], (_, [, second]) => {
+    // pdf-lib cannot read it, so it cannot be sealed. Viewers show it, and the page behind it in its own place.
+    ["the second has a date without its brackets", [1, null, 3], (doc, [, second]) => {
+      doc.context.assign(second!.ref, PDFInvalidObject.of(Buffer.from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 310 410] /LastModified D:2020 >>", "latin1")));
+    }],
+    // PDF.js counts one there, Chrome none: from there on each shows another page.
+    ["the second has a /Kids that is no list, and does not say what it is", [1, null, null], (_, [, second]) => {
       second!.node.delete(TYPE);
       second!.node.set(PDFName.of("Kids"), PDFNumber.of(0));
     }],
+    ["the second says that it is a page, and has a list of pages", [1, null, null], (doc, [, second]) => second!.node.set(PDFName.of("Kids"), doc.context.obj([]))],
     // PDF.js shows the first and the third, Chrome the first and the second.
     ["a branch of two says one, and the tree counts with it", [1, null], (doc, [first, second, third]) => inABranch(doc, [first!, second!], 1, [third!], 2)],
     // PDF.js does not find its last page by the numbers, and counts the pages itself.
     ["a branch of two says one, and the tree three", [1, 2, 3], (doc, [first, second, third]) => inABranch(doc, [first!, second!], 1, [third!], 3)],
     ["a branch of all three says none, and the tree three", [1, 2, 3], (doc, all) => inABranch(doc, all, 0, [], 3)],
+    // PDF.js counts them itself and shows the third too, Chrome two.
+    ["a branch of all three says none, and the tree two", [1, 2, null], (doc, all) => inABranch(doc, all, 0, [], 2)],
     ["a third page stands behind the two that the tree says", [1, 2], (doc) => doc.catalog.Pages().set(PDFName.of("Count"), PDFNumber.of(2))],
   ] as Array<[string, Array<number | null>, (doc: PDFDocument, pages: PDFPage[]) => void]>) {
     it(`${name}: a page is sealed where viewers agree on it, and no other in its stead`, async () => {
@@ -717,6 +725,100 @@ describe("a page that is written in another way than the standard asks, and that
     doc.catalog.Pages().Kids().set(1, doc.context.trailerInfo.Root!);
     const pdf = await doc.save();
     for (const n of [1, 3]) expect((await PDFDocument.load(await stamped(pdf, n))).catalog.lookup(TYPE)).toBe(PDFName.of("Catalog"));
+  });
+
+  it("a page that misspells its name keeps its number, and so the links to it; one below the catalog can be sealed", async () => {
+    const doc = await PDFDocument.create();
+    const [, second, third] = SIZES.map((size) => doc.addPage(size));
+    second!.node.set(TYPE, PDFName.of("page"));
+    third!.node.set(PARENT, doc.context.trailerInfo.Root!);
+    const pdf = await doc.save();
+    for (const n of [2, 3]) {
+      const pages = (await PDFDocument.load(await stamped(pdf, n))).getPages();
+      expect(pages.map((page) => page.ref.objectNumber)).toEqual(doc.catalog.Pages().Kids().asArray().map((ref) => (ref as PDFRef).objectNumber));
+      expect(pages.map((page) => (page.node.Contents() ? 1 : 0))).toEqual([1, 2, 3].map((other) => (other === n ? 1 : 0)));
+    }
+  });
+
+  /** A file of these objects, each under its own number from 1. It says nothing of itself (who wrote it, and when). */
+  const fileOf = (objects: string[]): Uint8Array => {
+    let text = "%PDF-1.7\n";
+    let table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (const [i, object] of objects.entries()) {
+      table += `${String(text.length).padStart(10, "0")} 00000 n \n`;
+      text += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    }
+    return new Uint8Array(Buffer.from(`${text}${table}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${text.length}\n%%EOF\n`, "latin1"));
+  };
+  const CATALOG = "<< /Type /Catalog /Pages 2 0 R >>";
+  const page = (width: number, more = "") => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} 400] ${more}>>`;
+  const drawing = (steps: string, more = "") => `<< /Length ${steps.length} ${more}>>\nstream\n${steps}\nendstream`;
+
+  it("a list of pages that leads back into itself is refused at once; a branch that is named twice is not", async () => {
+    const tree = (kids: string, fourth: string) => fileOf([CATALOG, `<< /Type /Pages /Kids [${kids}] /Count 4 >>`, page(300), fourth]);
+    for (const file of [
+      tree("3 0 R 2 0 R", "<< >>"),
+      tree("3 0 R 4 0 R", "<< /Type /Pages /Kids [3 0 R 2 0 R] /Count 2 >>"),
+      tree("3 0 R 4 0 R", "<< /Kids [3 0 R 4 0 R] /Count 2 >>"),
+      tree("3 0 R 4 0 R", "<< /Type /Font /Kids [3 0 R 4 0 R] /Count 2 >>"),
+    ]) {
+      const refused = { code: "unsupported_file_type", message: "the PDF's list of pages leads back into itself" };
+      await expect(stamped(file)).rejects.toMatchObject(refused);
+      await expect(readPdfPageSizes(file)).rejects.toMatchObject(refused);
+    }
+    expect(await readPdfPageSizes(await stamped(tree("4 0 R 4 0 R", "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>")))).toHaveLength(4);
+  });
+
+  // Seven objects, and what the second page names stands behind no number: the next ones, or some farther on.
+  for (const [where, second, seventh] of [
+    ["pictures", (all) => `/Contents 6 0 R /Resources << /XObject << ${all.map((one, i) => `/Im${i} ${one}`).join(" ")} >> >> `, () => "<< >>"],
+    ["its drawing", (all) => `/Contents [${all.join(" ")}] `, () => "<< >>"],
+    ["a picture's own parts", () => "/Contents 6 0 R /Resources << /XObject << /Im0 7 0 R >> >> ", (all) =>
+      drawing("0", `/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 ${all.map((one, i) => `/Part${i} ${one}`).join(" ")} `)],
+  ] as Array<[string, (all: string[]) => string, (all: string[]) => string]>) {
+    for (const [far, from] of [["the next numbers", 8], ["numbers far behind", 100_007]] as const) {
+      it(`what another page lacks stays missing, ${where}, ${far}: nothing of the seal comes up in its place`, async () => {
+        const numbers = Array.from({ length: 60 }, (_, i) => from + i);
+        const all = numbers.map((n) => `${n} 0 R`).reverse();
+        const file = fileOf([CATALOG, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>", page(300, "/Contents 5 0 R "), page(310, second(all)),
+          drawing("0 0 1 rg 50 50 20 20 re f"), drawing(all.map((_, i) => `q 100 0 0 100 100 100 cm /Im${i} Do Q`).join(" ")), seventh(all)]);
+        const sealed = await stamped(file, 1);
+        const { context } = await PDFDocument.load(sealed, { updateMetadata: false });
+        // Also what pdf-lib packs its objects into, and the file's table.
+        const written = [...Buffer.from(sealed).toString("latin1").matchAll(/(?:^|\n)(\d+) 0 obj/g)].map((found) => Number(found[1]));
+        const taken = new Set([...context.enumerateIndirectObjects().map(([ref]) => ref.objectNumber), ...written]);
+        expect(numbers.filter((n) => taken.has(n)), "numbers with something behind them now").toEqual([]);
+        expect((await asShown(sealed)).map((shown) => shown.shapes.length > 0)).toEqual([true, (await asShown(file))[1]!.shapes.length > 0]);
+      });
+    }
+  }
+
+  it("a number that no file comes up to: what is added begins where it always did", async () => {
+    const sealed = await stamped(fileOf([CATALOG, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", page(300, "/Contents 9000000 0 R ")]));
+    const { context } = await PDFDocument.load(sealed, { updateMetadata: false });
+    expect(context.largestObjectNumber).toBeLessThan(100);
+  });
+
+  it("a page that is missing, beside one that lies in the list itself: no page comes up twice", async () => {
+    for (const next of [5, 6]) {
+      for (const [kids, want] of [
+        [`${next} 0 R ${page(302)} 3 0 R`, [null, 302, 303]],
+        [`${page(302)} ${next} 0 R 3 0 R`, [302, null, 303]],
+        [`${page(302)} 3 0 R ${next} 0 R`, [302, 303, null]],
+      ] as const) {
+        const file = fileOf([CATALOG, `<< /Type /Pages /Kids [${kids}] /Count 3 >>`, page(303), "<< >>"]);
+        for (const [i, width] of want.entries()) {
+          if (width === null) {
+            await expect(stamped(file, i + 1), `${kids}, place ${i + 1}`).rejects.toThrow(NONE);
+            continue;
+          }
+          const sealed = await PDFDocument.load(await stamped(file, i + 1));
+          const pages = sealed.catalog.Pages().Kids().asArray().map((ref) => sealed.context.lookup(ref) as PDFPageLeaf | undefined);
+          expect(pages.map((one) => one?.MediaBox().asRectangle().width ?? null), `${kids}: the pages of the sealed file`).toEqual(want);
+          expect(pages.map((one) => (one?.Contents() ? 1 : 0)), `${kids}, place ${i + 1}`).toEqual([0, 1, 2].map((k) => (k === i ? 1 : 0)));
+        }
+      }
+    }
   });
 
   it("what is no page at all is passed over, as before", async () => {

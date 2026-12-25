@@ -33,7 +33,7 @@ import {
 import { aDocumentToRead, closeWhatIsLeftOpen, type LibOfSteps, type PageWithSteps } from "./closePage.js";
 import { giveItsOwnList } from "./ownList.js";
 import { pageAsSeen, type PageAsSeen, type PageLib, type PageWithBoxes } from "./pageAsSeen.js";
-import { pagesShown, sayWhatTheyAre, type DocumentOfPages, type LibOfTree } from "./pageTree.js";
+import { pagesShown, passOverMissing, sayWhatTheyAre, type DocumentOfPages, type LibOfTree } from "./pageTree.js";
 import { QR_CAPTION, placeQrCaption, qrCaptionSize } from "./qrCaption.js";
 
 // ── Canonical placement contract ───────────────────────────────────────────
@@ -369,7 +369,7 @@ export async function stampQrs(pdf: Uint8Array, all: EmbedQrOptions[]): Promise<
     // Between two pages others get their turn: a page takes some 30 ms.
     if (n > 0) await new Promise((resolve) => setTimeout(resolve, 0));
     const pageIndex = (opts.placement.page ?? 1) - 1;
-    if (pageIndex >= pages.length) {
+    if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= pages.length) {
       throw new ValidPayError(
         "invalid_argument",
         `placement.page ${opts.placement.page ?? 1} is out of range (document has ${pages.length} page(s))`,
@@ -727,8 +727,10 @@ interface PdfLibModule extends PageLib, LibOfSteps, LibOfTree {
   PDFName: LibOfTree["PDFName"];
   PDFArray: LibOfTree["PDFArray"];
   PDFDocument: {
-    load: (bytes: Uint8Array) => Promise<
+    load: (bytes: Uint8Array, opts: { updateMetadata: boolean }) => Promise<
       DocumentOfPages & {
+        /** Writes into the file when it was changed, and by what. (Not in pdf-lib's own types.) */
+        updateInfoDict?: () => void;
         getPages: () => PdfLibPage[];
         embedFont: (font: string) => Promise<PdfLibFont>;
         save: () => Promise<Uint8Array>;
@@ -765,7 +767,10 @@ async function loadPdfLib(): Promise<PdfLibModule> {
 
 /** A document with its pages, as viewers count them. null: nobody can tell the page there. */
 async function pagesOf(lib: PdfLibModule, pdf: Uint8Array) {
-  const doc = await lib.PDFDocument.load(pdf);
+  // What pdf-lib writes into the file on its own may take a new number too: first the missing ones.
+  const doc = await lib.PDFDocument.load(pdf, { updateMetadata: false });
+  passOverMissing(lib, doc);
+  doc.updateInfoDict?.();
   sayWhatTheyAre(lib, doc);
   return { doc, pages: pagesShown(lib, doc, doc.getPages()) };
 }
