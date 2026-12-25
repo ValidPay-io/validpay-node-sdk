@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { constants, deflateRawSync, deflateSync, inflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFRawStream, PDFRef, StandardFonts, type PDFArray, type PDFPage } from "pdf-lib";
+import { decodePDFRawStream, degrees, PDFDocument, PDFName, PDFNumber, PDFPageLeaf, PDFRawStream, PDFRef, StandardFonts, type PDFArray, type PDFPage } from "pdf-lib";
 import QRCode from "qrcode";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { ValidPayClient } from "../src/client.js";
@@ -669,6 +669,55 @@ describe("a page that is written in another way than the standard asks, and that
       await expect(stamped(pdf, 4)).rejects.toThrow("placement.page 4 is out of range (document has 3 page(s))");
     });
   }
+
+  /** These pages in a branch of its own, which says that it holds `says` pages; the whole tree says `all`. */
+  const inABranch = (doc: PDFDocument, held: PDFPage[], says: number, behind: PDFPage[], all: number) => {
+    const branch = doc.context.register(doc.context.obj({ Type: "Pages", Kids: held.map((page) => page.ref), Count: says, Parent: treeOf(doc) }));
+    for (const page of held) page.node.set(PARENT, branch);
+    const tree = doc.catalog.Pages();
+    tree.set(PDFName.of("Kids"), doc.context.obj([branch, ...behind.map((page) => page.ref)]));
+    tree.set(PDFName.of("Count"), PDFNumber.of(all));
+  };
+  const NONE = "cannot be sealed: PDF viewers show different pages there, or none";
+  // Each place: the page that gets the QR (from 1), or null where nothing is sealed.
+  for (const [name, places, odd] of [
+    ["the second leads to nothing", [1, null, 3], (doc) => doc.catalog.Pages().Kids().set(1, PDFRef.of(9999))],
+    ["the second has a /Kids that is no list, and does not say what it is", [1, null, 3], (_, [, second]) => {
+      second!.node.delete(TYPE);
+      second!.node.set(PDFName.of("Kids"), PDFNumber.of(0));
+    }],
+    // PDF.js shows the first and the third, Chrome the first and the second.
+    ["a branch of two says one, and the tree counts with it", [1, null], (doc, [first, second, third]) => inABranch(doc, [first!, second!], 1, [third!], 2)],
+    // PDF.js does not find its last page by the numbers, and counts the pages itself.
+    ["a branch of two says one, and the tree three", [1, 2, 3], (doc, [first, second, third]) => inABranch(doc, [first!, second!], 1, [third!], 3)],
+    ["a branch of all three says none, and the tree three", [1, 2, 3], (doc, all) => inABranch(doc, all, 0, [], 3)],
+    ["a third page stands behind the two that the tree says", [1, 2], (doc) => doc.catalog.Pages().set(PDFName.of("Count"), PDFNumber.of(2))],
+  ] as Array<[string, Array<number | null>, (doc: PDFDocument, pages: PDFPage[]) => void]>) {
+    it(`${name}: a page is sealed where viewers agree on it, and no other in its stead`, async () => {
+      const doc = await PDFDocument.create();
+      odd(doc, SIZES.map((size) => doc.addPage(size)));
+      const pdf = await doc.save();
+      expect(await readPdfPageSizes(pdf)).toHaveLength(places.length);
+      for (const [i, page] of places.entries()) {
+        if (page === null) {
+          await expect(stamped(pdf, i + 1), `place ${i + 1}`).rejects.toThrow(`placement.page ${i + 1} ${NONE}`);
+          continue;
+        }
+        const drawn = (await PDFDocument.load(await stamped(pdf, i + 1))).context.enumerateIndirectObjects().map(([, object]) => object);
+        const withQr = drawn.flatMap((object) => (object instanceof PDFPageLeaf && object.Contents() ? [object.MediaBox().asRectangle().width] : []));
+        expect(withQr, `place ${i + 1}`).toEqual([SIZES[page - 1]![0]]);
+      }
+      await expect(stamped(pdf, places.length + 1)).rejects.toThrow(`is out of range (document has ${places.length} page(s))`);
+    });
+  }
+
+  it("in the place of the second stands the catalog: it stays the catalog, and the sealed file opens again", async () => {
+    const doc = await PDFDocument.create();
+    for (const size of SIZES) doc.addPage(size);
+    doc.catalog.Pages().Kids().set(1, doc.context.trailerInfo.Root!);
+    const pdf = await doc.save();
+    for (const n of [1, 3]) expect((await PDFDocument.load(await stamped(pdf, n))).catalog.lookup(TYPE)).toBe(PDFName.of("Catalog"));
+  });
 
   it("what is no page at all is passed over, as before", async () => {
     const doc = await PDFDocument.create();

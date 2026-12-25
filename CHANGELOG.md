@@ -254,6 +254,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   them, but they were passed over, and the QR landed on the page behind the one
   asked for. They count now, as viewers count them. So does a page that is
   written into the list of pages itself; such a file was refused.
+  Where a file names a page that is not there, or a wrong number of pages, and
+  viewers show different pages at the place asked for, the file is refused, and
+  no other page is sealed instead.
 - **PDF pages whose own content leaves something open** (a `q` with no `Q`, a
   `Q` too many, a comment or a string that never ends, a text or a layer that is
   not closed, a shape that is never painted), also because it is cut off. Viewers
