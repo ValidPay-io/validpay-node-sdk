@@ -178,7 +178,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   `fallback: true`). Obstacles come from `src/pdfObstacles.ts`
   (`extractPageObstacles`): text runs (getTextContent), images
   (getOperatorList paint ops under the tracked CTM), and vector paths where
-  pdf.js exposes bounds; full-bleed boxes (≥ 90% page coverage) are treated
+  pdf.js exposes bounds, each as far as it shows; full-bleed boxes (≥ 90% page coverage) are treated
   as background. Both files are BYTE-IDENTICAL contract copies shared with
   validpay-mcp and validpay-website. Requires the new OPTIONAL peer
   `pdfjs-dist` 4.10.38 or newer (auto only — everything else works without it; a clear

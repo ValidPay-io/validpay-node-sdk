@@ -4,9 +4,10 @@
  *  - a form field with something in it, a signature, a stamp. They are drawn OVER the page: a QR
  *    under a filled field cannot be read;
  *  - what a form (a piece of drawing that a page uses, often a whole letterhead) places by a matrix
- *    of its own; and nothing that a form has moved stays moved behind it.
+ *    of its own; and nothing that a form has moved stays moved behind it;
+ *  - of all that is drawn, what shows. A signature cut out of a scan is the whole scan in a small frame.
  */
-import { PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, degrees, rgb, type PDFPage, type PDFRef } from 'pdf-lib';
+import { PDFBool, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRawStream, degrees, rgb, type PDFPage, type PDFRef } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import { computeAutoPlacements } from '../src/autoPlace.js';
@@ -136,6 +137,64 @@ it('what a form has moved is where it was behind the form', async () => {
   expect(boxes).toEqual([shown([300, 400, 60, 40]), shown([20, 30, 60, 40])]);
 });
 
+/** A picture as large as the page, as a scanner writes it. */
+const SCAN = 'q 612 0 0 792 0 0 cm /Im Do Q';
+
+it('a piece cut out of a scanned page counts as large as the piece, and what stands behind it is whole again', async () => {
+  for (const more of [{}, { Group: { S: PDFName.of('Transparency') } }]) {
+    const paper = (await Paper.of()).form('Piece', SCAN, [1, 0, 0, 1, -90, 145], { BBox: [390, 55, 570, 105], ...more });
+    const { boxes, shown } = await counted(paper.draw(`q /Piece Do Q ${picture(20, 30)}`));
+    expect(boxes, JSON.stringify(more)).toEqual([shown([300, 200, 180, 50]), shown([20, 30, 60, 40])]);
+  }
+});
+
+it("a page whose margin was cut away, set into a page: its ground is the page's ground, as it was before the cut", async () => {
+  const drawn = async (box: number[], words: string) => (await counted((await Paper.of()).form('Page', words, undefined, { BBox: box }).draw(`q /Page Do Q ${picture(20, 30)}`))).boxes;
+  const behind = [20, 722, 60, 40];
+  for (const ground of [SCAN, '1 g 0 0 612 792 re f']) {
+    expect(await drawn([25, 25, 587, 767], ground), 'its margin').toEqual([behind]);
+    expect(await drawn([0, 200, 612, 792], ground), 'more than a margin').toEqual([[0, 0, 612, 592], behind]);
+  }
+});
+
+it('what the page itself cuts away is not in the way; nor is the path that cuts', async () => {
+  const cut = async (words: string) => (await counted((await Paper.of()).draw(words))).boxes;
+  expect(await cut(`q 100 100 80 50 re W n ${SCAN} Q ${picture(300, 200)}`), 'a cut picture, and one behind it').toEqual([[100, 642, 80, 50], [300, 552, 60, 40]]);
+  expect(await cut(`q 100 100 80 50 re W* n 150 120 80 50 re W n ${SCAN} Q`), 'cut twice').toEqual([[150, 642, 30, 30]]);
+  expect(await cut(`q 100 100 80 50 re W n ${picture(300, 200)} Q`), 'nothing of it is left').toEqual([]);
+  expect(await cut('q 100 100 80 50 re W n Q'), 'a path that only cuts').toEqual([]);
+  expect(await cut(`q 100 100 200 200 re W n 120 120 10 10 re f ${picture(200, 200)} Q`), 'only the one path cuts').toEqual([[120, 662, 10, 10], [200, 552, 60, 40]]);
+  expect(await cut(`q 100 100 80 50 re W f ${SCAN} Q`), 'a path that is drawn, and then cuts').toEqual([[100, 642, 80, 50], [100, 642, 80, 50]]);
+});
+
+it('a mark counts as far as its rectangle goes, and the next one is not cut by it', async () => {
+  const paper = (await Paper.of()).form('Scan', SCAN, undefined, { BBox: [0, 0, 60, 40] });
+  const { boxes, shown } = await counted(paper.mark([400, 500, 60, 40], 'Scan').mark([100, 100, 60, 40], 'Scan'));
+  expect(boxes).toEqual([shown([400, 500, 60, 40]), shown([100, 100, 60, 40])]);
+});
+
+it('a shading counts where it is let through', async () => {
+  const { context } = await PDFDocument.create();
+  const Sh = context.obj({ ShadingType: 2, ColorSpace: 'DeviceGray', Coords: [0, 0, 100, 0], Function: { FunctionType: 2, Domain: [0, 1], C0: [0], C1: [1], N: 1 }, Extend: [true, true] });
+  const paper = (await Paper.of()).form('Panel', '300 200 90 30 re W n /Sh sh', undefined, { Resources: { Shading: { Sh } } });
+  const { boxes, steps, shown } = await counted(paper.draw('q /Panel Do Q'));
+  expect(steps).toContain('shadingFill');
+  expect(boxes).toEqual([shown([300, 200, 90, 30])]);
+});
+
+it('one field whose name is damaged: the words of the page count as ever', async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  page.drawText('Total due: 12,500.00', { x: 300, y: 60, size: 12 });
+  const field = doc.getForm().createTextField('total');
+  field.addToPage(page, { x: 300, y: 200, width: 140, height: 24 });
+  field.acroField.dict.set(PDFName.of('T'), PDFNull);
+  const read = await (await pdfjs.getDocument({ data: await doc.save({ updateFieldAppearances: false }), verbosity: 0 }).promise).getPage(1);
+  await expect(read.getAnnotations(), 'pdf.js gives none of the fields').rejects.toThrow();
+  const boxes = await extractPageObstacles(pdfjs as never, read as never);
+  expect(boxes.map((b) => [b.x, b.y, b.height].map(Math.round))).toEqual([[300, 720, 12]]);
+});
+
 it('a field stands where it stands, whatever the page has moved and not taken back', async () => {
   const paper = (await Paper.of()).draw(`0.5 0 0 0.5 100 100 cm ${picture(0, 0)}`).field([300, 200, 140, 24], 'Acme Roofing LLC', { border: true });
   const { boxes, shown } = await counted(paper);
@@ -206,6 +265,7 @@ describe('the automatic spot', () => {
     ['a filled field', (p: Paper) => p.field(CORNER, '12,500.00')],
     ['a signature', (p: Paper) => p.form('Signed', 'q 140 0 0 40 0 0 cm /Im Do Q', undefined, { BBox: [0, 0, 140, 40] }).mark(CORNER, 'Signed')],
     ['a letterhead with a matrix of its own', (p: Paper) => p.form('Foot', 'q 140 0 0 40 0 0 cm /Im Do Q', [1, 0, 0, 1, CORNER[0], CORNER[1]]).draw('q /Foot Do Q')],
+    ['a signature cut out of a scanned page', (p: Paper) => p.form('Piece', SCAN, [1, 0, 0, 1, 40, -15], { BBox: [390, 55, 530, 95] }).draw('q /Piece Do Q')],
   ] as Array<[string, (p: Paper) => Paper]>) {
     it(`${what} in the lower right corner: the QR takes another one, as large as on an empty page`, async () => {
       const empty = await spotOn(await Paper.of());

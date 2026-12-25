@@ -33,6 +33,9 @@
  *     path's [minX, minY, maxX, maxY] bounds in the operator arguments
  *     (it does in the builds we ship against); the bounds are
  *     CTM-transformed. Paths without exposed bounds are skipped.
+ *   - Of all that a page draws, its text excepted: only what shows. A signature
+ *     cut out of a scanned page is the whole scan, drawn inside a small frame. A
+ *     path that only cuts draws nothing; a shading fills what is left open.
  *   - FORM FIELDS and other annotations that draw something (a signature, a
  *     stamp, a typed note): what they draw, where they stand, and for their
  *     text their whole rectangle. They are drawn OVER the page: a QR under a
@@ -40,12 +43,12 @@
  *     a filled or framed one that stands in the file without its look is (pdf.js
  *     leaves it out, other programs draw it).
  *
- * NOT covered: links' borders, shading patterns, and
- * clipped-away content (a painted-then-clipped image still counts as an
- * obstacle — conservative). Boxes covering >= 90% of the page are treated
+ * NOT covered: links' borders, and text that is cut away (it still counts:
+ * conservative). Boxes covering >= 90% of the page are treated
  * as BACKGROUND (full-bleed washes, scanned-page rasters, letterheads'
  * base rect) and dropped — otherwise every candidate would collide and
- * auto placement could never do better than the fallback.
+ * auto placement could never do better than the fallback. So are those whose
+ * margin alone is cut away.
  */
 
 /** An axis-aligned obstacle, top-left-origin points (smartPlace's Box). */
@@ -84,6 +87,9 @@ export interface PdfJsPageLike {
 /** Fraction of the page area at/above which a box is background, not an
  *  obstacle (full-page washes, scanned rasters). */
 const BACKGROUND_COVERAGE = 0.9;
+/** The same of what is that large and has its margin cut away: as long as this much of the page still shows it.
+ *  (A large picture that is cut to a part of the page is no background.) */
+const CUT_BACKGROUND_COVERAGE = 0.8;
 /** A line of text that runs aslant (a word across the page) is boxed in squares
  *  of this side, in points: one box around all of it would be most of the page,
  *  with the corners that it leaves free. */
@@ -110,6 +116,9 @@ function descentOf(styles: unknown, fontName: unknown): number {
 
 const IDENTITY: readonly number[] = [1, 0, 0, 1, 0, 0];
 const NONE: unknown[] = [];
+/** Rectangles: [minX, minY, maxX, maxY]. */
+const UNIT_SQUARE: readonly number[] = [0, 0, 1, 1];
+const EVERYWHERE: readonly number[] = [-1e9, -1e9, 1e9, 1e9];
 
 /** Apply a PDF matrix [a,b,c,d,e,f] to a point. */
 function applyM(m: ArrayLike<number>, x: number, y: number): [number, number] {
@@ -383,10 +392,14 @@ export async function extractPageObstacles(
   const opSave = ops["save"];
   const opTransform = ops["transform"];
   const opConstructPath = ops["constructPath"];
+  const opEndPath = ops["endPath"];
   // pdf.js keeps the page's state before a form, and goes back to it behind
   // the form, without a save and a restore of their own in the list.
   const opFormBegin = ops["paintFormXObjectBegin"];
   const backOps = numbersOf("restore", "paintFormXObjectEnd");
+  const opGroupBegin = ops["beginGroup"];
+  const clipOps = numbersOf("clip", "eoClip");
+  const opShading = ops["shadingFill"];
   const opAnnotationBegin = ops["beginAnnotation"];
   const opShowText = ops["showText"];
 
@@ -398,31 +411,55 @@ export async function extractPageObstacles(
   // something in the way). On any other page the transform is
   // [1, 0, 0, -1, 0, pageH], and the box is the one it always was, to the last
   // digit: hence the sides from the rect itself.
-  const pushUserRect = (
-    minX: number,
-    minY: number,
-    maxX: number,
-    maxY: number,
-  ): void => {
+  const boxOf = (rect: ArrayLike<number>): ObstacleBox => {
+    const [minX, minY, maxX, maxY] = [rect[0]!, rect[1]!, rect[2]!, rect[3]!];
     const at = transformedBounds(viewport.transform, minX, minY, maxX, maxY);
     const wide = (maxX - minX) * unit;
     const tall = (maxY - minY) * unit;
-    push({
+    return {
       x: at.minX,
       y: at.minY,
       width: viewAcross === 0 ? tall : wide,
       height: viewAcross === 0 ? wide : tall,
-    });
+    };
+  };
+  const pushUserRect = (rect: ArrayLike<number> | null): void => {
+    if (rect) push(boxOf(rect));
   };
 
   const opList = await page.getOperatorList();
   let ctm: ArrayLike<number> = IDENTITY;
-  const stack: Array<ArrayLike<number>> = [];
+  /** Nothing shows outside this rectangle of the sheet: the frame of a form, what the page has cut. */
+  let frame: ArrayLike<number> = EVERYWHERE;
+  const stack: Array<[ArrayLike<number>, ArrayLike<number>]> = [];
   /** The annotation being drawn (they come last, and each begins from the
    *  sheet's own corner): its rectangle, until its text has counted. */
   let annotation: { rect: unknown } | null = null;
+  /** The frame of a see-through group, which its form (the next step) does not name. */
+  let groupFrame: unknown;
+  /** The next path cuts, once it is drawn. */
+  let cuts = false;
   const moveBy = (m: unknown): void => {
     if (isMatrix(m)) ctm = pdfjs.Util.transform(ctm, m);
+  };
+  /** A rectangle drawn here, as it lies on the sheet. */
+  const placed = (rect: ArrayLike<number>): ArrayLike<number> => {
+    const b = transformedBounds(ctm, rect[0]!, rect[1]!, rect[2]!, rect[3]!);
+    return [b.minX, b.minY, b.maxX, b.maxY];
+  };
+  /** What shows of it. */
+  const cut = (on: ArrayLike<number>): ArrayLike<number> =>
+    [Math.max(on[0]!, frame[0]!), Math.max(on[1]!, frame[1]!), Math.min(on[2]!, frame[2]!), Math.min(on[3]!, frame[3]!)];
+  const cutTo = (rect: ArrayLike<number> | null): void => {
+    if (rect) frame = cut(placed(rect));
+  };
+  const pushDrawn = (rect: ArrayLike<number> | null): void => {
+    if (!rect) return;
+    const on = placed(rect);
+    const box = boxOf(cut(on));
+    const isGround =
+      pageCoverage(box, pageW, pageH) >= CUT_BACKGROUND_COVERAGE && pageCoverage(boxOf(on), pageW, pageH) >= BACKGROUND_COVERAGE;
+    if (!isGround) push(box);
   };
   for (let i = 0; i < opList.fnArray.length; i++) {
     if (due()) await giveBack();
@@ -431,58 +468,53 @@ export async function extractPageObstacles(
     if (fn === undefined) continue;
     const list: unknown[] = Array.isArray(args) ? args : NONE;
     if (fn === opSave) {
-      stack.push(ctm);
+      stack.push([ctm, frame]);
+    } else if (fn === opGroupBegin) {
+      groupFrame = (list[0] as { bbox?: unknown } | undefined)?.bbox;
     } else if (fn === opFormBegin) {
-      stack.push(ctm);
+      stack.push([ctm, frame]);
       moveBy(list[0]);
+      cutTo(findMinMax([list[1] ?? groupFrame]));
+      groupFrame = undefined;
     } else if (fn === opAnnotationBegin) {
       // [its name, its rectangle, and the two matrices that place its drawing there].
       ctm = IDENTITY;
+      frame = EVERYWHERE;
+      cutTo(findMinMax([list[1]]));
       moveBy(list[2]);
       moveBy(list[3]);
       annotation = { rect: list[1] };
     } else if (backOps.has(fn)) {
-      const prev = stack.pop();
-      if (prev !== undefined) ctm = prev;
+      [ctm, frame] = stack.pop() ?? [ctm, frame];
     } else if (fn === opTransform) {
       moveBy(args);
     } else if (imageOps.has(fn)) {
       // Images paint the unit square [0,1]x[0,1] under the current CTM.
-      const b = transformedBounds(ctm, 0, 0, 1, 1);
-      pushUserRect(b.minX, b.minY, b.maxX, b.maxY);
+      pushDrawn(UNIT_SQUARE);
+    } else if (fn === opShading) {
+      pushDrawn(EVERYWHERE);
     } else if (annotation && fn === opShowText) {
       // (pdf.js does not list its text among the page's, above.)
-      const box = isSeen(list[0]) ? findMinMax([annotation.rect]) : null;
-      if (box) {
-        pushUserRect(box[0]!, box[1]!, box[2]!, box[3]!);
+      if (annotation.rect && isSeen(list[0])) {
+        pushUserRect(findMinMax([annotation.rect]));
         annotation.rect = null;
       }
+    } else if (clipOps.has(fn)) {
+      cuts = true;
     } else if (fn === opConstructPath) {
-      // (The edge that an annotation is cut off at draws nothing.)
-      const mm = annotation && list[0] === ops["endPath"] ? null : findMinMax(args);
-      if (mm) {
-        const m0 = mm[0] ?? 0;
-        const m1 = mm[1] ?? 0;
-        const m2 = mm[2] ?? 0;
-        const m3 = mm[3] ?? 0;
-        const b = transformedBounds(
-          ctm,
-          Math.min(m0, m2),
-          Math.min(m1, m3),
-          Math.max(m0, m2),
-          Math.max(m1, m3),
-        );
-        pushUserRect(b.minX, b.minY, b.maxX, b.maxY);
-      }
+      const path = findMinMax(args);
+      if (list[0] !== opEndPath) pushDrawn(path);
+      if (cuts) cutTo(path);
+      cuts = false;
     }
   }
 
   // Fields that stand in the file without their look: not in the list above, but other programs draw them.
-  for (const a of (await page.getAnnotations?.()) ?? []) {
+  // (One field whose name is damaged, and pdf.js gives none of them: the page is still read without.)
+  for (const a of (await page.getAnnotations?.().catch(() => NONE)) ?? NONE) {
     const f = a as Partial<Record<"fieldType" | "fieldValue" | "borderColor" | "backgroundColor" | "hasAppearance" | "hidden" | "rect", unknown>>;
     const shows = f.borderColor || f.backgroundColor || String(f.fieldValue ?? "").trim() !== "";
-    const box = (f.fieldType === "Tx" || f.fieldType === "Ch") && shows && !f.hasAppearance && !f.hidden ? findMinMax([f.rect]) : null;
-    if (box) pushUserRect(box[0]!, box[1]!, box[2]!, box[3]!);
+    if ((f.fieldType === "Tx" || f.fieldType === "Ch") && shows && !f.hasAppearance && !f.hidden) pushUserRect(findMinMax([f.rect]));
   }
 
   return out;
