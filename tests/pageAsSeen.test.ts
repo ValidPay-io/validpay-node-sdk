@@ -1124,7 +1124,6 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
     const files: Array<[string, Sheet[]]> = [
       ["its /Parent is a list", [{ ...letter, parent: "[2 0 R]" }]],
       ["its /Parent is a drawing", [{ ...letter, parent: "4 0 R" }]],
-      ["its /Parent is the file's catalog", [{ ...letter, parent: "1 0 R" }]],
       ["the page tree is its own parent", [{ ...letter, file: "/Parent 2 0 R" }]],
       ["so is the second page of two", [letter, { ...letter, parent: "[2 0 R]" }]],
     ];
@@ -1140,10 +1139,13 @@ describe("sealDocument on such pages", { timeout: 60_000 }, () => {
       }
       await expect(readPdfPageSizes(file), what).rejects.toThrow();
     }
-    // Of the fifteen none has reserved an identity. A page in order reserves one, once.
+    // Of the twelve none has reserved an identity. A page in order reserves one, once.
     expect(asked).toEqual([]);
     await client.sealDocument({ file: Buffer.from(pdfOf([letter])), documentType: "invoice" });
     expect(asked).toEqual(["/v1/intent/reserve", "/v1/intent/commit"]);
+    // One whose /Parent is the file's catalog says nothing wrong of itself: viewers show it, and it is sealed.
+    await client.sealDocument({ file: Buffer.from(pdfOf([{ ...letter, parent: "1 0 R" }])), documentType: "invoice" });
+    expect(asked).toHaveLength(4);
   });
 
   it("a page that cannot be drawn on is refused before anything is reserved; another page of its file is sealed", async () => {
